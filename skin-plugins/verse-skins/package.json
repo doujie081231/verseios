@@ -1,0 +1,12 @@
+{
+  "name": "verse-skins",
+  "version": "1.0.0",
+  "title": "Verse 皮肤库 API",
+  "description": "对外提供皮肤站公开皮肤的只读列表接口（需 API Key），并支持启动器把库内皮肤应用到自己的角色。",
+  "author": "Verse",
+  "namespace": "VerseSkins",
+  "require": {
+    "blessing-skin-server": "^6.0.0",
+    "yggdrasil-api": "^5.0.0"
+  }
+}
