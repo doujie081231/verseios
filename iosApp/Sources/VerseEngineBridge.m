@@ -127,6 +127,13 @@ static NSString *verseRendererForVersion(NSString *versionId) {
         [auth loginWithCallback:^(id status, BOOL success) {}];
     }
 
+    // 新版正式版/快照需要 Java 25，注册为内置运行时（缺失时 JavaLauncher 会报无可用运行时）
+    NSMutableDictionary *javaHomes = [getPrefObject(@"java.java_homes") mutableCopy];
+    if (javaHomes != nil && javaHomes[@"25"] == nil) {
+        javaHomes[@"25"] = @"internal";
+        setPrefObject(@"java.java_homes", javaHomes);
+    }
+
     [self updateProfileForVersion:versionId];
 
     if (remoteVersionList.count > 2) {

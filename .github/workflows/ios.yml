@@ -110,7 +110,7 @@ jobs:
           cd third_party/Amethyst-iOS
           mkdir -p depends
           cd depends
-          for v in 8 17 21; do
+          for v in 8 17 21 25; do
             curl -fL -o "jre$v.zip" "https://assets.angelauramc.dev/openjdk/ios-arm64/jre$v-ios-aarch64.zip"
             mkdir -p "jre$v-unzip" "java-$v-openjdk"
             unzip -oq "jre$v.zip" -d "jre$v-unzip"
@@ -167,7 +167,7 @@ jobs:
           cp -R "$AME/JavaApp/libs/caciocavallo17/"* "$APP/libs_caciocavallo17/"
           cp "$AME/Natives/build/"*.dylib "$APP/Frameworks/"
           mkdir -p "$APP/java_runtimes"
-          for v in 8 17 21; do
+          for v in 8 17 21 25; do
             cp -R "$AME/depends/java-$v-openjdk" "$APP/java_runtimes/"
             cp "$AME/Natives/build/libawt_xawt.dylib" "$APP/java_runtimes/java-$v-openjdk/lib/"
           done
