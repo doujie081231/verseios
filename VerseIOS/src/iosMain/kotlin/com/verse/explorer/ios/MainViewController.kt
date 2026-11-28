@@ -530,7 +530,7 @@ private fun IosDownloadPage(installTick: Int) {
             VersionListItemUi(
                 id = id,
                 displayName = id,
-                kind = HomeVersionKind.RELEASE,
+                kind = VersionsPageKind.RELEASE,
                 badgeLabel = "已安装",
                 meta = "",
                 installed = true,
