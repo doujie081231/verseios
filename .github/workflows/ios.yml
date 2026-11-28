@@ -9,6 +9,7 @@ on:
       - "VerseUIKit/**"
       - "VerseShared/**"
       - "iosApp/**"
+      - "third_party/Amethyst-iOS"
       - ".github/workflows/ios.yml"
       - "settings.gradle.kts"
       - "build.gradle.kts"
@@ -18,12 +19,37 @@ on:
 jobs:
   build-ipa:
     runs-on: macos-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      # 只拉引擎本体与真正参与编译的三个子模块，跳过 MobileGlues（默认渲染器用 ANGLE）
+      - name: Checkout Amethyst submodules
+        run: |
+          git submodule update --init --depth 1 third_party/Amethyst-iOS
+          git -C third_party/Amethyst-iOS submodule update --init --depth 1 \
+            Natives/external/AFNetworking \
+            Natives/external/DBNumberedSlider \
+            Natives/external/fishhook
+
+      - name: Install tools
+        run: |
+          brew install xcodegen ldid make
+          echo "LDID=$(command -v ldid)"
+
+      - name: Set up JDK 8 (JavaApp)
+        uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: "8"
+
+      - name: Build JavaApp jars
+        run: |
+          gmake -C third_party/Amethyst-iOS/JavaApp -j$(sysctl -n hw.ncpu) BOOTJDK="$JAVA_HOME/bin"
+          ls -la third_party/Amethyst-iOS/JavaApp/build
+
+      - name: Set up JDK 17 (Gradle)
         uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -32,16 +58,13 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          # 仓库内的 wrapper jar 非官方分发包产物，跳过校验避免误判
           validate-wrappers: false
-
-      - name: Install XcodeGen
-        run: brew install xcodegen
 
       - name: Toolchain info
         run: |
           xcodebuild -version
           java -version
+          cmake --version
           echo "ANDROID_HOME=$ANDROID_HOME"
 
       - name: Tune memory for CI runner
@@ -54,6 +77,46 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew :VerseIOS:linkReleaseFrameworkIosArm64 --no-daemon --stacktrace
+
+      # 只编译引擎运行期真正 dlopen 的两个 dylib：ANGLE 渲染器与 AWT 桥
+      - name: Build Amethyst native libs
+        run: |
+          SDKPATH="$(xcrun --sdk iphoneos --show-sdk-path)"
+          cmake -S third_party/Amethyst-iOS/Natives -B third_party/Amethyst-iOS/Natives/build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CROSSCOMPILING=true \
+            -DCMAKE_SYSTEM_NAME=Darwin \
+            -DCMAKE_SYSTEM_PROCESSOR=aarch64 \
+            -DCMAKE_OSX_SYSROOT="$SDKPATH" \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
+            -DCMAKE_C_FLAGS="-arch arm64" \
+            -DCONFIG_BRANCH="main" \
+            -DCONFIG_COMMIT="verse" \
+            -DCONFIG_RELEASE=1
+          cmake --build third_party/Amethyst-iOS/Natives/build --config Release \
+            --target tinygl4angle awt_xawt -j$(sysctl -n hw.ncpu)
+          ls -la third_party/Amethyst-iOS/Natives/build/*.dylib
+
+      - name: Download iOS JREs
+        run: |
+          set -e
+          cd third_party/Amethyst-iOS
+          mkdir -p depends
+          cd depends
+          for v in 8 17 21; do
+            curl -fL -o "jre$v.zip" "https://assets.angelauramc.dev/openjdk/ios-arm64/jre$v-ios-aarch64.zip"
+            mkdir -p "jre$v-unzip" "java-$v-openjdk"
+            unzip -oq "jre$v.zip" -d "jre$v-unzip"
+            tar -xf jre$v-unzip/jre$v-ios-aarch64.tar.xz -C "java-$v-openjdk"
+            rm -rf "jre$v-unzip" "jre$v.zip" \
+              "java-$v-openjdk/ASSEMBLY_EXCEPTION" "java-$v-openjdk/bin" "java-$v-openjdk/include" \
+              "java-$v-openjdk/jre" "java-$v-openjdk/legal" "java-$v-openjdk/LICENSE" \
+              "java-$v-openjdk/man" "java-$v-openjdk/THIRD_PARTY_README"
+            rm -f "java-$v-openjdk/lib/ct.sym" "java-$v-openjdk/lib/jspawnhelper" \
+              "java-$v-openjdk/lib/libjsig.dylib" "java-$v-openjdk/lib/src.zip" "java-$v-openjdk/lib/tools.jar"
+          done
+          du -sh java-*-openjdk
 
       - name: Generate Xcode project
         working-directory: iosApp
@@ -73,11 +136,34 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             build
 
+      # 把引擎资源、Java 侧 jar、dylib 与 JRE 放进 App 包
+      - name: Assemble app bundle
+        run: |
+          set -e
+          APP="iosApp/build/Build/Products/Release-iphoneos/VerseLauncherIOS.app"
+          AME="third_party/Amethyst-iOS"
+          mkdir -p "$APP/Base.lproj"
+          cp -R "$AME/Natives/resources/"* "$APP/"
+          cp -R "$AME/Natives/resources/en.lproj/LaunchScreen.storyboardc" "$APP/Base.lproj/"
+          mkdir -p "$APP/libs" "$APP/libs_caciocavallo" "$APP/libs_caciocavallo17" "$APP/Frameworks"
+          cp -R "$AME/JavaApp/libs/others/"* "$APP/libs/"
+          cp "$AME/JavaApp/build/"*.jar "$APP/libs/"
+          cp -R "$AME/JavaApp/libs/caciocavallo/"* "$APP/libs_caciocavallo/"
+          cp -R "$AME/JavaApp/libs/caciocavallo17/"* "$APP/libs_caciocavallo17/"
+          cp "$AME/Natives/build/"*.dylib "$APP/Frameworks/"
+          mkdir -p "$APP/java_runtimes"
+          for v in 8 17 21; do
+            cp -R "$AME/depends/java-$v-openjdk" "$APP/java_runtimes/"
+            cp "$AME/Natives/build/libawt_xawt.dylib" "$APP/java_runtimes/java-$v-openjdk/lib/"
+          done
+          du -sh "$APP"
+          ls "$APP"
+
       - name: Package unsigned IPA
         run: |
           mkdir -p out/Payload
           cp -R iosApp/build/Build/Products/Release-iphoneos/VerseLauncherIOS.app out/Payload/
-          cd out && zip -qr VerseIOS-unsigned.ipa Payload
+          cd out && zip -qry VerseIOS-unsigned.ipa Payload
 
       - name: Upload IPA
         uses: actions/upload-artifact@v4

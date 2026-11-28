@@ -8,18 +8,41 @@ targets:
     type: application
     platform: iOS
     sources:
+      # 我们的 Swift 壳（SceneDelegate 由 VerseSceneDelegate.m 提供）
       - path: Sources
         excludes:
           - Info.plist
+      # Amethyst 引擎源码：保留其原生层与全部 VC，仅排除入口 VC、资源与需单独编译的 dylib
+      - path: ../third_party/Amethyst-iOS/Natives
+        excludes:
+          - "external/**"
+          - "resources/**"
+          - "awt_xawt/**"
+          - "Assets.xcassets"
+          - "Assets.xcassets/**"
+          - "build/**"
+          - "CMakeLists.txt"
+          - "config.h"
+          - "config.h.in"
+          - "Info.plist"
+          - "SceneDelegate.m"
+          - "non_darwin_utils.m"
+      # 外部依赖：只编译源码型依赖，框架型（AltKit/UnzipKit）从预编译 Frameworks 链接
+      - path: ../third_party/Amethyst-iOS/Natives/external/AFNetworking/AFNetworking
+      - path: ../third_party/Amethyst-iOS/Natives/external/AFNetworking/UIKit+AFNetworking
+      - path: ../third_party/Amethyst-iOS/Natives/external/DBNumberedSlider/Classes
+      - path: ../third_party/Amethyst-iOS/Natives/external/NRFileManager
+      - path: ../third_party/Amethyst-iOS/Natives/external/fishhook
+      - path: ../third_party/Amethyst-iOS/Natives/external/ballpa1n
+      - path: ../third_party/Amethyst-iOS/Natives/external/mach
     info:
       path: Sources/Info.plist
       properties:
         CFBundleDisplayName: Verse
         CFBundleShortVersionString: "0.1.0"
         CFBundleVersion: "1"
-        UILaunchScreen: {}
+        UILaunchStoryboardName: LaunchScreen
         UIApplicationSupportsIndirectInputEvents: true
-        # 与 Android（sensorLandscape）一致：仅横屏
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
@@ -27,18 +50,111 @@ targets:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
         UIRequiresFullScreen: true
-        # Compose Multiplatform 必需：开启高刷新率，缺失会被 PlistSanityCheck 直接 abort
+        UIStatusBarHidden: true
+        UIViewControllerBasedStatusBarAppearance: true
+        # Compose Multiplatform 必需：开启高刷新率
         CADisableMinimumFrameDurationOnPhone: true
+        # Amethyst 引擎需要文件共享与 JIT 注入相关配置
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        NSLocalNetworkUsageDescription: Verse uses the local network to find AltServer and LAN game servers.
+        NSBonjourServices:
+          - _altserver._tcp
+        NSMicrophoneUsageDescription: Verse uses the microphone for voice chat mods.
+        UIRequiredDeviceCapabilities:
+          - arm64
+        LSApplicationQueriesSchemes:
+          - filza
+          - shareddocuments
+        # 由 VerseSceneDelegate 承载 Compose UI，引擎沿用 Amethyst 的 Scene 生命周期
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+          UISceneConfigurations:
+            UIWindowSceneSessionRoleApplication:
+              - UISceneConfigurationName: Default Configuration
+                UISceneDelegateClassName: VerseSceneDelegate
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.verse.explorer.ios
         PRODUCT_NAME: VerseLauncherIOS
         SWIFT_VERSION: "5.9"
+        CLANG_ENABLE_OBJC_ARC: YES
+        # 引擎运行时从 App 包内 Frameworks 加载 MoltenVK / ANGLE / OpenAL 等 dylib
+        LD_RUNPATH_SEARCH_PATHS:
+          - $(inherited)
+          - "@executable_path/Frameworks"
+        # Amethyst 的全局变量定义在头文件里，依赖 -fcommon 合并
+        OTHER_CFLAGS:
+          - $(inherited)
+          - -fcommon
+        HEADER_SEARCH_PATHS:
+          - $(inherited)
+          - $(SRCROOT)/../third_party/Amethyst-iOS/Natives
+          - $(SRCROOT)/../third_party/Amethyst-iOS/Natives/external/AFNetworking/AFNetworking
+          - $(SRCROOT)/../third_party/Amethyst-iOS/Natives/external/AFNetworking/UIKit+AFNetworking
+          - $(SRCROOT)/../third_party/Amethyst-iOS/Natives/external/DBNumberedSlider/Classes
+          - $(SRCROOT)/../third_party/Amethyst-iOS/Natives/external/NRFileManager
+          - $(SRCROOT)/../third_party/Amethyst-iOS/Natives/external/UnzipKit
+          - $(SRCROOT)/../third_party/Amethyst-iOS/Natives/external/fishhook
+          - $(SRCROOT)/../third_party/Amethyst-iOS/Natives/external/lzma
+          - $(SRCROOT)/../third_party/Amethyst-iOS/Natives/external/mesa
+          - $(SRCROOT)/../third_party/Amethyst-iOS/Natives/external/AltKit
+          - $(SRCROOT)/../third_party/Amethyst-iOS/Natives/external/Apple
+          - $(SRCROOT)/../third_party/Amethyst-iOS/Natives/external/ballpa1n
+          - $(SRCROOT)/../third_party/Amethyst-iOS/Natives/external/ballpa1n/wrapped
+          - $(SRCROOT)/../third_party/Amethyst-iOS/Natives/external/mach
         FRAMEWORK_SEARCH_PATHS:
+          - $(inherited)
           - $(SRCROOT)/../VerseIOS/build/bin/iosArm64/releaseFramework
+          - $(SRCROOT)/../third_party/Amethyst-iOS/Natives/resources/Frameworks
         OTHER_LDFLAGS:
+          - $(inherited)
+          - -ObjC
+          - -llzma
           - -framework
           - VerseIOS
+          - -framework
+          - AltKit
+          - -framework
+          - CAltKit
+          - -framework
+          - UnzipKit
+          - -framework
+          - AuthenticationServices
+          - -framework
+          - AVFoundation
+          - -framework
+          - CoreFoundation
+          - -framework
+          - CoreGraphics
+          - -framework
+          - CoreImage
+          - -framework
+          - CoreMotion
+          - -framework
+          - CoreServices
+          - -framework
+          - GameController
+          - -framework
+          - IOKit
+          - -framework
+          - Metal
+          - -framework
+          - MetalKit
+          - -framework
+          - QuartzCore
+          - -framework
+          - Security
+          - -framework
+          - SystemConfiguration
+          - -framework
+          - UniformTypeIdentifiers
+          - -framework
+          - UIKit
+          - -framework
+          - WebKit
+          - -weak_framework
+          - SafariServices
         CODE_SIGNING_ALLOWED: NO
         CODE_SIGNING_REQUIRED: NO
         CODE_SIGN_IDENTITY: ""
