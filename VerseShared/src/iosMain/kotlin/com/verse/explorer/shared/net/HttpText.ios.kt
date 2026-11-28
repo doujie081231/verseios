@@ -7,8 +7,10 @@ import kotlinx.cinterop.readBytes
 import kotlinx.cinterop.reinterpret
 import kotlinx.coroutines.suspendCancellableCoroutine
 import platform.Foundation.NSData
+import platform.Foundation.NSError
 import platform.Foundation.NSHTTPURLResponse
 import platform.Foundation.NSURL
+import platform.Foundation.NSURLResponse
 import platform.Foundation.NSURLSession
 import platform.Foundation.NSURLSessionConfiguration
 import kotlin.coroutines.resume
@@ -28,22 +30,25 @@ actual suspend fun httpGetText(url: String): String = suspendCancellableCoroutin
         continuation.resumeWithException(IllegalArgumentException("无效 URL: $url"))
         return@suspendCancellableCoroutine
     }
-    val task = session.dataTaskWithURL(nsUrl) { data, response, error ->
-        when {
-            error != null -> continuation.resumeWithException(
-                IllegalStateException("HTTP 请求失败: ${error.localizedDescription}")
-            )
-            data == null -> continuation.resumeWithException(IllegalStateException("空响应"))
-            else -> {
-                val status = (response as? NSHTTPURLResponse)?.statusCode?.toInt() ?: 0
-                if (status !in 200..299) {
-                    continuation.resumeWithException(IllegalStateException("HTTP $status"))
-                } else {
-                    continuation.resume(data.toByteArrayCompat().decodeToString())
+    val task = session.dataTaskWithURL(
+        url = nsUrl,
+        completionHandler = { data: NSData?, response: NSURLResponse?, error: NSError? ->
+            when {
+                error != null -> continuation.resumeWithException(
+                    IllegalStateException("HTTP 请求失败: ${error.localizedDescription}")
+                )
+                data == null -> continuation.resumeWithException(IllegalStateException("空响应"))
+                else -> {
+                    val status = (response as? NSHTTPURLResponse)?.statusCode?.toInt() ?: 0
+                    if (status !in 200..299) {
+                        continuation.resumeWithException(IllegalStateException("HTTP $status"))
+                    } else {
+                        continuation.resume(data.toByteArrayCompat().decodeToString())
+                    }
                 }
             }
         }
-    }
+    )
     continuation.invokeOnCancellation { task.cancel() }
     task.resume()
 }
