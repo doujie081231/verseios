@@ -20,6 +20,7 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.pow
 import kotlin.math.sin
+import kotlin.time.TimeSource
 
 /**
  *
@@ -111,9 +112,10 @@ fun RoseCurveLoader(
 ) {
     var nowMs by remember { mutableLongStateOf(0L) }
     LaunchedEffect(Unit) {
-        val startedAt = System.currentTimeMillis()
+        // 用单调时钟计时，保持跨平台一致（commonMain 不可用 System.currentTimeMillis）
+        val startedAt = TimeSource.Monotonic.markNow()
         while (true) {
-            nowMs = System.currentTimeMillis() - startedAt
+            nowMs = startedAt.elapsedNow().inWholeMilliseconds
             delay(16)
         }
     }
