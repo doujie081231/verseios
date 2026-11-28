@@ -20,7 +20,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.Refresh
@@ -61,6 +60,10 @@ val modGameVersionOptions =
     listOf("自动", "全部", "1.21", "1.20.6", "1.20.4", "1.20.1", "1.19.4", "1.19.2", "1.18.2", "1.16.5")
 val modSourceOptions = listOf("" to "全部", "modrinth" to "Modrinth", "curseforge" to "CurseForge")
 
+/** 材质包列表的筛选选项（与 Android 端一致） */
+val resourceGameVersionOptions = listOf("全部", "1.21", "1.20", "1.19", "1.18", "1.17", "1.16")
+val resourceResolutionOptions = listOf("全部", "8x", "16x", "32x", "64x", "128x", "256x", "512x")
+
 /**
  * 远程图片加载入口：平台层注入实现（iOS 用共享 Ktor 拉取并用平台解码器转位图），
  * 共享 UI 只负责按 URL 缓存与渲染。
@@ -89,20 +92,17 @@ data class ModListItemUi(
 )
 
 /**
- * 模组搜索页：搜索栏 + 加载器/版本/来源筛选 + 结果计数 + 列表与分页。
- * 加载态、错误态、空态与行样式全部共享，平台层只提供查询与点击行为。
+ * 资源搜索页：搜索栏 + 分类筛选 + 结果计数 + 列表与分页。
+ * 模组/整合包/材质包/光影共用同一套布局与状态，平台层负责提供筛选项与查询行为。
  */
 @Composable
-fun ModsSearchPage(
+fun ResourceSearchPage(
     query: String,
     onQueryChange: (String) -> Unit,
     onSearch: () -> Unit,
-    loaderFilter: String,
-    onLoaderChange: (String) -> Unit,
-    versionFilter: String,
-    onVersionChange: (String) -> Unit,
-    sourceFilter: String,
-    onSourceChange: (String) -> Unit,
+    selects: List<PcFilterSelect>,
+    placeholder: String,
+    countText: String,
     totalHits: Int,
     currentPage: Int,
     loading: Boolean,
@@ -114,7 +114,7 @@ fun ModsSearchPage(
     onNextPage: () -> Unit,
     modifier: Modifier = Modifier,
     pageSize: Int = 15,
-    emptyText: String = "未找到模组"
+    emptyText: String = "未找到结果"
 ) {
     Column(
         modifier = modifier
@@ -123,11 +123,7 @@ fun ModsSearchPage(
             .padding(top = 8.dp)
     ) {
         PcCompactFilterBar(
-            selects = listOf(
-                PcFilterSelect(loaderFilter, modLoaderOptions.map { it to it }, onLoaderChange),
-                PcFilterSelect(versionFilter, modGameVersionOptions.map { it to it }, onVersionChange),
-                PcFilterSelect(sourceFilter, modSourceOptions, onSourceChange)
-            ),
+            selects = selects,
             modifier = Modifier
                 .fillMaxWidth()
                 .navButtonAvoid()
@@ -135,7 +131,7 @@ fun ModsSearchPage(
             PcCompactSearchField(
                 value = query,
                 onValueChange = onQueryChange,
-                placeholder = "搜索模组...",
+                placeholder = placeholder,
                 onSearch = onSearch,
                 modifier = Modifier.weight(1.2f)
             )
@@ -151,7 +147,7 @@ fun ModsSearchPage(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = "共 $totalHits 个模组",
+                text = countText,
                 style = MaterialTheme.typography.labelSmall,
                 color = VerseColors.PcTextMuted,
                 fontSize = 11.sp

@@ -41,12 +41,15 @@ object ModrinthRepository {
         loader: String?,
         gameVersion: String?,
         page: Int,
+        projectType: String = "mod",
+        resolution: String? = null,
         pageSize: Int = 15
     ): ModSearchResult {
         val facets = buildList {
-            add("[\"project_type:mod\"]")
+            add("[\"project_type:$projectType\"]")
             if (!loader.isNullOrBlank()) add("[\"categories:${loader.lowercase()}\"]")
             if (!gameVersion.isNullOrBlank()) add("[\"versions:$gameVersion\"]")
+            if (!resolution.isNullOrBlank()) add("[\"categories:$resolution\"]")
         }
 
         val response: SearchResponse = verseHttpClient.get("$BASE_URL/search") {

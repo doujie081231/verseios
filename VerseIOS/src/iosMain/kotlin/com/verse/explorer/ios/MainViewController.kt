@@ -17,18 +17,24 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.ComposeUIViewController
 import com.verse.explorer.app.ui.LauncherShell
 import com.verse.explorer.app.ui.Screen
+import com.verse.explorer.app.ui.components.PcFilterSelect
 import com.verse.explorer.app.ui.decodeImageBitmap
 import com.verse.explorer.app.ui.home.HomePageContent
 import com.verse.explorer.app.ui.home.VerseKeyValueStore
 import com.verse.explorer.app.ui.home.VerseStorageProvider
 import com.verse.explorer.app.ui.resources.DownloadPageFrame
 import com.verse.explorer.app.ui.resources.ModListItemUi
-import com.verse.explorer.app.ui.resources.ModsSearchPage
 import com.verse.explorer.app.ui.resources.RemoteImageLoader
 import com.verse.explorer.app.ui.resources.ResourceCenterScreen
+import com.verse.explorer.app.ui.resources.ResourceSearchPage
 import com.verse.explorer.app.ui.resources.VersionListItemUi
 import com.verse.explorer.app.ui.resources.VersionsList
 import com.verse.explorer.app.ui.resources.VersionsPageKind
+import com.verse.explorer.app.ui.resources.modGameVersionOptions
+import com.verse.explorer.app.ui.resources.modLoaderOptions
+import com.verse.explorer.app.ui.resources.modSourceOptions
+import com.verse.explorer.app.ui.resources.resourceGameVersionOptions
+import com.verse.explorer.app.ui.resources.resourceResolutionOptions
 import com.verse.explorer.shared.resource.ModSummary
 import com.verse.explorer.shared.resource.ModrinthRepository
 import com.verse.explorer.shared.version.CategorizedVersions
@@ -91,7 +97,42 @@ private fun IosResourceCenter() {
     ResourceCenterScreen { index, entry ->
         when (index) {
             0 -> IosDownloadPage()
-            2 -> IosModsPage()
+            1 -> IosSearchCategory(
+                projectType = "modpack",
+                placeholder = "搜索整合包...",
+                countLabel = "整合包",
+                showLoader = true,
+                showVersion = true,
+                showResolution = false,
+                versionOptions = modGameVersionOptions
+            )
+            2 -> IosSearchCategory(
+                projectType = "mod",
+                placeholder = "搜索模组...",
+                countLabel = "模组",
+                showLoader = true,
+                showVersion = true,
+                showResolution = false,
+                versionOptions = modGameVersionOptions
+            )
+            3 -> IosSearchCategory(
+                projectType = "resourcepack",
+                placeholder = "搜索材质包...",
+                countLabel = "材质包",
+                showLoader = false,
+                showVersion = true,
+                showResolution = true,
+                versionOptions = resourceGameVersionOptions
+            )
+            4 -> IosSearchCategory(
+                projectType = "shader",
+                placeholder = "搜索光影包...",
+                countLabel = "光影包",
+                showLoader = false,
+                showVersion = false,
+                showResolution = false,
+                versionOptions = resourceGameVersionOptions
+            )
             else -> {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
@@ -105,13 +146,22 @@ private fun IosResourceCenter() {
     }
 }
 
-/** 模组搜索：Modrinth 实时数据，加载/错误/空态与列表样式由共享层渲染 */
+/** 资源搜索：模组/整合包/材质包/光影共用，Modrinth 实时数据 */
 @Composable
-private fun IosModsPage() {
+private fun IosSearchCategory(
+    projectType: String,
+    placeholder: String,
+    countLabel: String,
+    showLoader: Boolean,
+    showVersion: Boolean,
+    showResolution: Boolean,
+    versionOptions: List<String>
+) {
     var query by remember { mutableStateOf("") }
     var submittedQuery by remember { mutableStateOf("") }
     var loaderFilter by rememberSaveable { mutableStateOf("自动") }
     var versionFilter by rememberSaveable { mutableStateOf("自动") }
+    var resolutionFilter by rememberSaveable { mutableStateOf("全部") }
     var sourceFilter by rememberSaveable { mutableStateOf("") }
     var page by remember { mutableIntStateOf(0) }
     var totalHits by remember { mutableIntStateOf(0) }
@@ -120,7 +170,43 @@ private fun IosModsPage() {
     var error by remember { mutableStateOf<String?>(null) }
     var reloadKey by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(submittedQuery, loaderFilter, versionFilter, sourceFilter, page, reloadKey) {
+    val selects = buildList {
+        if (showLoader) {
+            add(
+                PcFilterSelect(loaderFilter, modLoaderOptions.map { it to it }) {
+                    loaderFilter = it
+                    page = 0
+                }
+            )
+        }
+        if (showVersion) {
+            add(
+                PcFilterSelect(versionFilter, versionOptions.map { it to it }) {
+                    versionFilter = it
+                    page = 0
+                }
+            )
+        }
+        if (showResolution) {
+            add(
+                PcFilterSelect(resolutionFilter, resourceResolutionOptions.map { it to it }) {
+                    resolutionFilter = it
+                    page = 0
+                }
+            )
+        }
+        add(
+            PcFilterSelect(sourceFilter, modSourceOptions) {
+                sourceFilter = it
+                page = 0
+            }
+        )
+    }
+
+    LaunchedEffect(
+        submittedQuery, loaderFilter, versionFilter, resolutionFilter,
+        sourceFilter, page, reloadKey
+    ) {
         if (sourceFilter == "curseforge") {
             loading = false
             error = null
@@ -141,41 +227,31 @@ private fun IosModsPage() {
                     "自动", "全部" -> null
                     else -> versionFilter
                 },
-                page = page
+                page = page,
+                projectType = projectType,
+                resolution = if (resolutionFilter == "全部") null else resolutionFilter
             )
             totalHits = result.totalHits
             items = result.items.map { it.toUiItem() }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            error = "获取模组列表失败: ${e.message}"
+            error = "获取${countLabel}列表失败: ${e.message}"
         } finally {
             loading = false
         }
     }
 
-    ModsSearchPage(
+    ResourceSearchPage(
         query = query,
         onQueryChange = { query = it },
         onSearch = {
             page = 0
             submittedQuery = query
         },
-        loaderFilter = loaderFilter,
-        onLoaderChange = {
-            loaderFilter = it
-            page = 0
-        },
-        versionFilter = versionFilter,
-        onVersionChange = {
-            versionFilter = it
-            page = 0
-        },
-        sourceFilter = sourceFilter,
-        onSourceChange = {
-            sourceFilter = it
-            page = 0
-        },
+        selects = selects,
+        placeholder = placeholder,
+        countText = "共 $totalHits 个$countLabel",
         totalHits = totalHits,
         currentPage = page,
         loading = loading,
@@ -185,7 +261,7 @@ private fun IosModsPage() {
         onItemClick = {},
         onPrevPage = { if (page > 0) page-- },
         onNextPage = { if ((page + 1) * 15 < totalHits) page++ },
-        emptyText = if (sourceFilter == "curseforge") "CurseForge 在 iOS 端暂未接入" else "未找到模组"
+        emptyText = if (sourceFilter == "curseforge") "CurseForge 在 iOS 端暂未接入" else "未找到$countLabel"
     )
 }
 
