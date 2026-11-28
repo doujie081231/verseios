@@ -1,10 +1,16 @@
 package com.verse.explorer.shared.version
 
-import com.verse.explorer.shared.net.httpGetText
+import io.ktor.client.HttpClient
+import io.ktor.client.call.body
+import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.http.HttpHeaders
+import io.ktor.serialization.kotlinx.json.json
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.TimeSource
@@ -44,9 +50,21 @@ object VersionManifestRepository {
         "https://piston-meta.mojang.com/mc/game/version_manifest.json"
     )
 
-    private val json = Json {
+    private val jsonFormat = Json {
         ignoreUnknownKeys = true
         isLenient = true
+    }
+
+    private val client = HttpClient {
+        expectSuccess = true
+        install(ContentNegotiation) {
+            json(jsonFormat)
+        }
+        install(HttpTimeout) {
+            connectTimeoutMillis = 10_000
+            requestTimeoutMillis = 15_000
+            socketTimeoutMillis = 15_000
+        }
     }
 
     private var cachedManifest: VersionManifest? = null
@@ -105,8 +123,10 @@ object VersionManifestRepository {
     }
 
     private suspend fun fetchFrom(url: String): VersionManifest {
-        val text = httpGetText(url)
-        val dto = json.decodeFromString<ManifestDto>(text)
+        val dto: ManifestDto = client.get(url) {
+            header(HttpHeaders.Accept, "application/json")
+            header(HttpHeaders.UserAgent, "VerseExplorerX/1.0")
+        }.body()
         return VersionManifest(
             latestRelease = dto.latest?.release.orEmpty(),
             latestSnapshot = dto.latest?.snapshot.orEmpty(),
