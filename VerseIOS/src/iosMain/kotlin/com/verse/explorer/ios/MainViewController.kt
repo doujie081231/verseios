@@ -72,6 +72,9 @@ import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSNumber
 import platform.Foundation.NSOperationQueue
 import platform.posix.getenv
+
+/** 当前选择的版本在 NSUserDefaults 里的键（共享层只认这个键名） */
+private const val CURRENT_VERSION_KEY = "engine.currentVersion"
 import platform.Foundation.NSDocumentDirectory
 import platform.Foundation.NSSearchPathForDirectoriesInDomains
 import platform.Foundation.NSUserDefaults
@@ -109,7 +112,9 @@ private fun VerseIOSRoot() {
     // 启动即预热版本清单：首次进入资源中心直接命中缓存，避免冷启动请求失败
     LaunchedEffect(Unit) {
         runCatching { VersionManifestRepository.fetch() }
-        installedVersion = VerseEngineBridge.firstInstalledVersion()
+        val stored = VerseStorageProvider.store?.getString(CURRENT_VERSION_KEY)
+        installedVersion = stored?.takeIf { VerseEngineBridge.isInstalled(it) }
+            ?: VerseEngineBridge.firstInstalledVersion()
         NSNotificationCenter.defaultCenter.addObserverForName(
             name = "VerseEngineState",
             `object` = null,
@@ -125,7 +130,10 @@ private fun VerseIOSRoot() {
             } else if (state == "installed") {
                 engineLaunching = false
                 installTick++
-                (info["versionId"] as? String)?.takeIf { it.isNotBlank() }?.let { installedVersion = it }
+                (info["versionId"] as? String)?.takeIf { it.isNotBlank() }?.let {
+                    installedVersion = it
+                    VerseStorageProvider.store?.putString(CURRENT_VERSION_KEY, it)
+                }
             } else if (state == "preparing" || state == "downloading" ||
                 state == "launching" || state == "waiting_jit"
             ) {
@@ -144,9 +152,12 @@ private fun VerseIOSRoot() {
         ),
         currentVersionId = launchVersionId,
         launching = engineLaunching,
+        // 点「当前版本」卡片进入资源中心的版本下载页，可选择具体版本安装
+        onOpenVersions = { currentRoute = Screen.Resources.route },
         onLaunch = {
             if (!engineLaunching) {
                 engineLaunching = true
+                VerseStorageProvider.store?.putString(CURRENT_VERSION_KEY, launchVersionId)
                 VerseEngineBridge.launch(launchVersionId)
             }
         }
@@ -160,7 +171,10 @@ private fun VerseIOSRoot() {
             Screen.Home.route -> CompositionLocalProvider(LocalHomeHub provides hub) {
                 HomePageContent(gridState = gridState)
             }
-            Screen.Resources.route -> IosResourceCenter(installTick)
+            Screen.Resources.route -> IosResourceCenter(installTick) { id ->
+                installedVersion = id
+                VerseStorageProvider.store?.putString(CURRENT_VERSION_KEY, id)
+            }
             else -> {
                 // 其余一级页签尚未迁移：先给出明确空态，避免点进来一片空白
                 val label = com.verse.explorer.app.ui.mainNavItems
@@ -187,10 +201,10 @@ private fun VerseIOSRoot() {
 
 /** 资源中心：左侧分类共享，右侧在数据层接入前展示对应分类的空态骨架 */
 @Composable
-private fun IosResourceCenter(installTick: Int) {
+private fun IosResourceCenter(installTick: Int, onSelectVersion: (String) -> Unit) {
     ResourceCenterScreen { index, entry ->
         when (index) {
-            0 -> IosDownloadPage(installTick)
+            0 -> IosDownloadPage(installTick, onSelectVersion)
             1 -> IosSearchCategory(
                 projectType = "modpack",
                 placeholder = "搜索整合包...",
@@ -498,7 +512,7 @@ private fun ModSummary.toUiItem(): ModListItemUi {
 }
 
 @Composable
-private fun IosDownloadPage(installTick: Int) {
+private fun IosDownloadPage(installTick: Int, onSelectVersion: (String) -> Unit) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var manifest by remember { mutableStateOf<VersionManifest?>(null) }
     var loading by remember { mutableStateOf(true) }
@@ -569,7 +583,12 @@ private fun IosDownloadPage(installTick: Int) {
                 sourceLabel = "BMCLAPI 镜像",
                 onRetry = { reloadKey++ },
                 onItemClick = {
-                    if (it.manifestUrl.isNotBlank()) selectedVersion = it
+                    if (it.manifestUrl.isNotBlank()) {
+                        selectedVersion = it
+                    } else if (it.installed) {
+                        // 已安装页签：点按即切换当前版本（主页启动卡随之更新）
+                        onSelectVersion(it.id)
+                    }
                 },
                 onDelete = { item ->
                     VerseEngineBridge.deleteVersion(item.id)
@@ -699,14 +718,19 @@ object VerseEngineBridge {
     fun firstInstalledVersion(): String? = installedVersions().maxOrNull()
 
     /** 已安装版本列表（升序） */
-    fun installedVersions(): List<String> {
-        val gameDir = getenv("GAME_DIR")?.toKString() ?: return emptyList()
+    fun installedVersions(): List<String> {        val gameDir = getenv("GAME_DIR")?.toKString() ?: return emptyList()
         val fileManager = NSFileManager.defaultManager
         val versionsDir = "$gameDir/versions"
         val names = fileManager.contentsOfDirectoryAtPath(versionsDir, null) as? List<*> ?: return emptyList()
         return names.filterIsInstance<String>()
             .filter { fileManager.fileExistsAtPath("$versionsDir/$it/$it.json") }
             .sorted()
+    }
+
+    /** 指定版本是否已安装 */
+    fun isInstalled(versionId: String): Boolean {
+        val gameDir = getenv("GAME_DIR")?.toKString() ?: return false
+        return NSFileManager.defaultManager.fileExistsAtPath("$gameDir/versions/$versionId/$versionId.json")
     }
 
     /** 删除已安装版本目录（保留公共库与资源文件） */
