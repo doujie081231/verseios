@@ -32,3 +32,13 @@ targets:
         CODE_SIGNING_REQUIRED: NO
         CODE_SIGN_IDENTITY: ""
         ENABLE_BITCODE: NO
+schemes:
+  VerseIOS:
+    build:
+      targets:
+        VerseIOS: all
+    run:
+      config: Release
+    archive:
+      config: Release
+

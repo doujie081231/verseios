@@ -43,6 +43,12 @@ jobs:
           java -version
           echo "ANDROID_HOME=$ANDROID_HOME"
 
+      - name: Tune memory for CI runner
+        run: |
+          perl -0pi -e 's/^org\.gradle\.jvmargs=.*$/org.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8/m' gradle.properties
+          perl -0pi -e 's/^kotlin\.daemon\.jvmargs=.*$/kotlin.daemon.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=1g/m' gradle.properties
+          grep -E "jvmargs" gradle.properties
+
       - name: Build Kotlin framework (iosArm64)
         run: |
           chmod +x gradlew
