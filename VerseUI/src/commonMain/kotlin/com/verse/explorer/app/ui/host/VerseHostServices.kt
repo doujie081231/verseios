@@ -57,6 +57,10 @@ interface VerseEngineSettingsService {
     /** 某个已安装版本单独指定的渲染器；null/空串表示跟随全局 */
     fun versionRenderer(versionId: String): String? = null
     fun setVersionRenderer(versionId: String, renderer: String) = Unit
+    /** 已安装的触控布局文件（文件名 -> 展示名） */
+    fun controlLayouts(): List<Pair<String, String>> = emptyList()
+    fun currentControlLayout(): String? = null
+    fun selectControlLayout(fileName: String) = Unit
 }
 
 object VerseEngineSettingsProvider {

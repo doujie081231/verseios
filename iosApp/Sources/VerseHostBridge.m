@@ -77,6 +77,10 @@ static void verse_post_event(NSDictionary *info) {
         [self handleSettingsSave:info];
     } else if ([action isEqualToString:@"settings.java"]) {
         [self handleJavaRuntimes];
+    } else if ([action isEqualToString:@"controls.list"]) {
+        [self handleControlLayouts];
+    } else if ([action isEqualToString:@"controls.select"]) {
+        [self handleSelectControlLayout:info];
     } else if ([action isEqualToString:@"accounts.list"]) {
         [self handleAccountsList];
     } else if ([action isEqualToString:@"accounts.createOffline"]) {
@@ -172,6 +176,31 @@ static void verse_post_event(NSDictionary *info) {
     }];
     [NSUserDefaults.standardUserDefaults setObject:[versions componentsJoinedByString:@","]
                                            forKey:@"verse.java.list"];
+}
+
+- (void)handleControlLayouts {
+    NSString *dir = [NSString stringWithFormat:@"%s/controlmap", getenv("AME_HOME")];
+    NSArray *files = [NSFileManager.defaultManager contentsOfDirectoryAtPath:dir error:nil];
+    NSMutableArray *lines = [NSMutableArray array];
+    for (NSString *file in files) {
+        if (![file.pathExtension isEqualToString:@"json"]) {
+            continue;
+        }
+        [lines addObject:[NSString stringWithFormat:@"%@\t%@",
+                          file, file.stringByDeletingPathExtension]];
+    }
+    [lines sortUsingSelector:@selector(caseInsensitiveCompare:)];
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    [defaults setObject:[lines componentsJoinedByString:@"\n"] forKey:@"verse.controls.list"];
+    [defaults setObject:(getPrefObject(@"control.default_ctrl") ?: @"default.json")
+                 forKey:@"verse.controls.current"];
+}
+
+- (void)handleSelectControlLayout:(NSDictionary *)info {
+    NSString *file = info[@"file"];
+    if ([file isKindOfClass:NSString.class] && file.length > 0) {
+        setPrefObject(@"control.default_ctrl", file);
+    }
 }
 
 #pragma mark - 账户

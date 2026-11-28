@@ -192,6 +192,24 @@ internal class IosEngineSettingsService : VerseEngineSettingsService {
             defaults.setObject(renderer, forKey = key)
         }
     }
+
+    override fun controlLayouts(): List<Pair<String, String>> {
+        hostRequest("controls.list")
+        val raw = defaults.stringForKey("verse.controls.list") ?: return emptyList()
+        return raw.split('\n').filter { it.isNotBlank() }.mapNotNull { line ->
+            val parts = line.split('\t')
+            if (parts.size < 2) null else parts[0] to parts[1]
+        }
+    }
+
+    override fun currentControlLayout(): String? {
+        hostRequest("controls.list")
+        return defaults.stringForKey("verse.controls.current")?.ifBlank { null }
+    }
+
+    override fun selectControlLayout(fileName: String) {
+        hostRequest("controls.select", "file" to fileName)
+    }
 }
 
 internal class IosLanService : VerseLanService {

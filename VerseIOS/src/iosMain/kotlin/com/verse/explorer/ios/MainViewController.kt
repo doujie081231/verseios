@@ -906,12 +906,39 @@ private class IosHomeVersionCardsSource : HomeVersionCardsSource {
     }
 }
 
+/** 问题反馈页：运行日志 + 崩溃分析两个子页 */
+@Composable
+private fun IosConsolePage() {
+    var tab by remember { mutableIntStateOf(0) }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 14.dp, vertical = 12.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            listOf("运行日志", "崩溃分析").forEachIndexed { index, label ->
+                Text(
+                    label,
+                    fontSize = 14.sp,
+                    fontWeight = if (tab == index) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (tab == index) VerseColors.PcAccent else VerseColors.PcTextMuted,
+                    modifier = Modifier
+                        .clickable { tab = index }
+                        .padding(end = 18.dp, top = 4.dp, bottom = 4.dp)
+                )
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        if (tab == 0) IosLogView() else IosCrashView()
+    }
+}
+
 /**
- * 问题反馈页：读取引擎写出的 latestlog.txt（只取末尾 512KB），每 2 秒刷新，
+ * 运行日志子页：读取引擎写出的 latestlog.txt（只取末尾 512KB），每 2 秒刷新，
  * 方便在设备上直接看到启动/安装失败原因。
  */
 @Composable
-private fun IosConsolePage() {
+private fun IosLogView() {
     var logLines by remember { mutableStateOf<List<String>>(emptyList()) }
     var showOld by remember { mutableStateOf(false) }
     LaunchedEffect(showOld) {
@@ -930,9 +957,7 @@ private fun IosConsolePage() {
         }
     }
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 14.dp, vertical = 12.dp)
+        modifier = Modifier.fillMaxSize()
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(

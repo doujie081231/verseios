@@ -119,6 +119,10 @@ static void verse_skin_event(BOOL success, NSString *message) {
     }];
 }
 
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
+    verse_skin_event(NO, @"已取消选择皮肤");
+}
+
 - (void)uploadSkinData:(NSData *)data token:(NSString *)token {
     NSString *boundary = @"VerseSkinBoundary7MA4YWxk";
     NSMutableData *body = [NSMutableData data];

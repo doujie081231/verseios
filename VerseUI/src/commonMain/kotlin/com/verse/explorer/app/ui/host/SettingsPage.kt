@@ -54,6 +54,12 @@ fun VerseSettingsPage() {
         )
     }
     var savedTip by remember { mutableStateOf<String?>(null) }
+    var showControls by remember { mutableStateOf(false) }
+
+    if (showControls) {
+        VerseControlLayoutsPage(onBack = { showControls = false })
+        return
+    }
 
     fun save() {
         service?.save(draft)
@@ -200,8 +206,8 @@ fun VerseSettingsPage() {
                             )
                             Spacer(Modifier.height(10.dp))
                             PcButton(
-                                text = "打开触控布局编辑器",
-                                onClick = { service.openCustomControls() },
+                                text = "管理触控布局",
+                                onClick = { showControls = true },
                                 variant = PcButtonVariant.OUTLINE,
                                 modifier = Modifier.fillMaxWidth()
                             )
