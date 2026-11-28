@@ -3,12 +3,10 @@ package com.verse.explorer.app.ui.home
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -16,30 +14,45 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.verse.explorer.app.ui.LoaderBadge
-import com.verse.explorer.app.ui.VersionIcon
 import com.verse.explorer.app.ui.components.RoseLoader
 import com.verse.explorer.app.ui.theme.VerseColors
 import com.verse.explorer.cardgrid.model.CardInteraction
 import com.verse.explorer.cardgrid.model.CardSizeClass
 import com.verse.explorer.cardgrid.model.CardState
+
+/** 主页版本卡片的操作回调：启动指定版本 / 打开版本设置 */
+val LocalHomeVersionActions = staticCompositionLocalOf<HomeVersionActions> {
+    HomeVersionActions(onLaunch = {}, onOpenVersionSettings = {})
+}
+
+/** 版本卡片数据源（Android 注入 VersionCardManager 适配器；iOS 暂无版本数据时不注入） */
+val LocalHomeVersionCardsSource = staticCompositionLocalOf<HomeVersionCardsSource?> { null }
+
+/** 白色网格单元内的文字配色：白底使用深色文字保证可读性 */
+val LocalCellTextPrimary = staticCompositionLocalOf { androidx.compose.ui.graphics.Color(0xFF1B1B1B) }
+val LocalCellTextMuted = staticCompositionLocalOf { androidx.compose.ui.graphics.Color(0xFF9A9A9A) }
+
+data class HomeVersionActions(
+    val onLaunch: (String) -> Unit,
+    val onOpenVersionSettings: (String) -> Unit
+)
 
 /**
  * 主页版本卡片内容：
@@ -48,14 +61,18 @@ import com.verse.explorer.cardgrid.model.CardState
  */
 @Composable
 fun CardState.VersionCardContent(cardId: String) {
-    val states by VersionCardManager.cards.collectAsStateWithLifecycle()
+    val source = LocalHomeVersionCardsSource.current
+    val emptySnapshot = remember { mutableStateOf(HomeVersionCardsSnapshot()) }
+    val snapshot by source?.snapshots?.collectAsState(initial = HomeVersionCardsSnapshot())
+        ?: emptySnapshot
+    val states = snapshot.cards
     val card = remember(states, cardId) {
-        states.firstOrNull { it.record.cardId == cardId }
+        states.firstOrNull { it.cardId == cardId }
     }
     val actions = LocalHomeVersionActions.current
 
-    val currentVersion = (card?.status as? VersionCardStatus.Available)?.version
-    val currentVersionId = card?.record?.versionId
+    val currentVersion = card?.version
+    val currentVersionId = card?.versionId
     val currentInteraction by rememberUpdatedState(interaction)
 
     Box(
@@ -69,7 +86,7 @@ fun CardState.VersionCardContent(cardId: String) {
             .padding(12.dp)
     ) {
         when {
-            card?.status is VersionCardStatus.Loading -> {
+            card?.status == HomeVersionCardStatus.LOADING -> {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     RoseLoader(
                         color = VerseColors.PcAccent,
@@ -78,7 +95,7 @@ fun CardState.VersionCardContent(cardId: String) {
                     )
                 }
             }
-            card?.status is VersionCardStatus.Deleted -> {
+            card?.status == HomeVersionCardStatus.DELETED -> {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
                         "版本已不存在",
@@ -103,7 +120,7 @@ fun CardState.VersionCardContent(cardId: String) {
 
 /** 纵向布局：大图标居中 + 名称 + 加载器 + 启动按钮 */
 @Composable
-private fun TallCardContent(version: com.verse.explorer.core.version.MinecraftVersion?, versionId: String?) {
+private fun TallCardContent(version: HomeVersionUi?, versionId: String?) {
     val actions = LocalHomeVersionActions.current
     Column(
         modifier = Modifier.fillMaxSize(),
@@ -111,7 +128,7 @@ private fun TallCardContent(version: com.verse.explorer.core.version.MinecraftVe
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         if (version != null) {
-            VersionIcon(version = version, size = 52.dp)
+            HomeVersionIcon(version = version, size = 52.dp)
             Spacer(Modifier.height(8.dp))
             Text(
                 text = version.id,
@@ -122,7 +139,7 @@ private fun TallCardContent(version: com.verse.explorer.core.version.MinecraftVe
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(Modifier.height(4.dp))
-            LoaderBadge(version = version)
+            HomeLoaderBadge(version = version)
         } else if (versionId != null) {
             Text(
                 text = versionId,
@@ -144,7 +161,7 @@ private fun TallCardContent(version: com.verse.explorer.core.version.MinecraftVe
 /** 横向布局：图标 + 名称/加载器 + 启动按钮 */
 @Composable
 private fun RowCardContent(
-    version: com.verse.explorer.core.version.MinecraftVersion?,
+    version: HomeVersionUi?,
     versionId: String?,
     compact: Boolean
 ) {
@@ -155,7 +172,7 @@ private fun RowCardContent(
         horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 12.dp)
     ) {
         if (version != null) {
-            VersionIcon(version = version, size = 34.dp)
+            HomeVersionIcon(version = version, size = 34.dp)
             Spacer(Modifier.width(2.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -167,7 +184,7 @@ private fun RowCardContent(
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(Modifier.height(2.dp))
-                LoaderBadge(version = version)
+                HomeLoaderBadge(version = version)
             }
         } else {
             Column(modifier = Modifier.weight(1f)) {

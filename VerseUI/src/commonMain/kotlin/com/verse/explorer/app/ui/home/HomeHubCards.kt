@@ -24,23 +24,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.verse.explorer.app.ui.HomeAvatar
-import com.verse.explorer.app.ui.LoaderBadge
-import com.verse.explorer.app.ui.VersionIcon
 import com.verse.explorer.app.ui.theme.VerseColors
 import com.verse.explorer.cardgrid.model.CardInteraction
-import com.verse.explorer.cardgrid.model.CardSizeClass
 import com.verse.explorer.cardgrid.model.CardState
 
 /** 主页固定卡片的共享状态与操作回调（账户、当前版本、启动入口） */
 data class HomeHubState(
-    val account: com.verse.explorer.core.account.Account? = null,
-    val currentVersion: com.verse.explorer.core.version.MinecraftVersion? = null,
+    val hasAccount: Boolean = false,
+    val currentVersion: HomeVersionUi? = null,
     val currentVersionId: String? = null,
     val launching: Boolean = false,
     val onGoAccounts: () -> Unit = {},
@@ -51,7 +46,13 @@ data class HomeHubState(
 val LocalHomeHub = staticCompositionLocalOf { HomeHubState() }
 
 /**
- * 账户卡片：纯头像铺满卡片（未登录为添加账号虚线框），点按进入账户管理
+ * 账户头像内容槽：平台层注入自己的头像实现（Android 皮肤头 / iOS 占位），
+ * 未注入或未登录时由共享层绘制虚线「添加账号」空态。
+ */
+val LocalHomeAvatar = staticCompositionLocalOf<(@Composable (Modifier) -> Unit)?> { null }
+
+/**
+ * 账户卡片：头像铺满卡片（未登录为添加账号虚线框），点按进入账户管理
  */
 @Composable
 fun CardState.AccountCardContent() {
@@ -65,7 +66,7 @@ fun CardState.AccountCardContent() {
                 if (currentInteraction == CardInteraction.Idle) hub.onGoAccounts()
             }
     ) {
-        HomeAvatar(account = hub.account)
+        HomeAvatar(hasAccount = hub.hasAccount)
     }
 }
 
@@ -92,7 +93,7 @@ fun CardState.CurrentVersionCardContent() {
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             if (hub.currentVersion != null) {
-                VersionIcon(version = hub.currentVersion, size = 34.dp)
+                HomeVersionIcon(version = hub.currentVersion, size = 34.dp)
             } else {
                 Box(
                     modifier = Modifier
@@ -107,11 +108,7 @@ fun CardState.CurrentVersionCardContent() {
             Spacer(Modifier.width(2.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    // Rust 版内部 id 是 horizon-rust-26.3，主页显示成「26.3」才和版本页一致
-                    text = hub.currentVersion?.let {
-                        if (com.verse.explorer.app.horizon.HorizonLauncher.isHorizonVersion(it.id)) "26.3"
-                        else it.id
-                    } ?: "点击选择版本",
+                    text = hub.currentVersion?.displayName ?: "点击选择版本",
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = LocalCellTextPrimary.current,
@@ -120,7 +117,7 @@ fun CardState.CurrentVersionCardContent() {
                 )
                 Spacer(Modifier.height(3.dp))
                 if (hub.currentVersion != null) {
-                    LoaderBadge(version = hub.currentVersion)
+                    HomeLoaderBadge(version = hub.currentVersion)
                 } else {
                     Text("选择要启动的版本", fontSize = 10.sp, color = LocalCellTextMuted.current)
                 }

@@ -957,7 +957,7 @@ fun SettingsScreen(navController: NavHostController) {
                             PcButton(
                                 text = "重置主页布局",
                                 onClick = {
-                                    com.verse.explorer.app.ui.home.HomeGridStore.requestReset(context)
+                                    com.verse.explorer.app.ui.home.HomeGridStore.requestReset()
                                     android.widget.Toast.makeText(
                                         context,
                                         "主页布局已重置为默认",

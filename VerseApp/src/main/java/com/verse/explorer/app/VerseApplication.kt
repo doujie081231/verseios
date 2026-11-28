@@ -8,6 +8,7 @@ import android.os.Looper
 import android.util.Log
 import android.widget.Toast
 import androidx.room.Room
+import androidx.compose.ui.graphics.asImageBitmap
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.decode.GifDecoder
@@ -84,6 +85,24 @@ class VerseApplication : Application(), ImageLoaderFactory {
         // 共享 UI 层的资源读取入口：Android 从 assets 读取
         com.verse.explorer.app.ui.VerseAssetProvider.loader = { path ->
             runCatching { assets.open(path).use { it.readBytes() } }.getOrNull()
+        }
+        // 共享层的主页布局持久化：注入 SharedPreferences 实现（沿用 home_grid 偏好文件与键名）
+        com.verse.explorer.app.ui.home.VerseStorageProvider.store =
+            com.verse.explorer.app.ui.home.SharedPrefsKeyValueStore(this, "home_grid")
+        // 共享层的主页版本图标：整合包作者图标从游戏目录读取
+        com.verse.explorer.app.ui.home.HomeVersionIconLoader.loader = { versionId ->
+            runCatching {
+                val packIcon = File(
+                    com.verse.explorer.core.config.GameConfig.getVersionsDir(
+                        com.verse.explorer.core.config.GameConfig.getGameDir(this)
+                    ),
+                    versionId
+                ).resolve("modpack_icon.png")
+                if (packIcon.exists() && packIcon.length() > 0) {
+                    android.graphics.BitmapFactory.decodeFile(packIcon.absolutePath)
+                        ?.asImageBitmap()
+                } else null
+            }.getOrNull()
         }
         // 主题/外观设置注入共享 UI 层：Android 端直接读 VersePersonalization
         VerseAppearanceProvider.current = object : VerseAppearance {

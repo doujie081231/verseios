@@ -19,6 +19,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -28,30 +29,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.compose.runtime.staticCompositionLocalOf
 import com.verse.explorer.app.ui.theme.VerseColors
+import com.verse.explorer.cardgrid.model.CardRect
+import com.verse.explorer.cardgrid.model.CardType
 import com.verse.explorer.cardgrid.model.MIN_GRID_COLUMNS
 import com.verse.explorer.cardgrid.state.CardGridState
 import com.verse.explorer.cardgrid.state.CardSeed
-import com.verse.explorer.cardgrid.model.CardRect
 import com.verse.explorer.cardgrid.ui.CardGrid
 import com.verse.explorer.cardgrid.ui.CardGridAutoScroll
-
-/** 主页版本卡片的操作回调：启动指定版本 / 打开版本设置 */
-val LocalHomeVersionActions = staticCompositionLocalOf<HomeVersionActions> {
-    HomeVersionActions(onLaunch = {}, onOpenVersionSettings = {})
-}
-
-/** 白色网格单元内的文字配色：白底使用深色文字保证可读性 */
-val LocalCellTextPrimary = staticCompositionLocalOf { Color(0xFF1B1B1B) }
-val LocalCellTextMuted = staticCompositionLocalOf { Color(0xFF9A9A9A) }
-
-data class HomeVersionActions(
-    val onLaunch: (String) -> Unit,
-    val onOpenVersionSettings: (String) -> Unit
-)
 
 /**
  * 主页卡片网格：负责布局的播种、持久化与卡片记录同步，
@@ -66,8 +52,6 @@ fun VerseHomeGrid(
     modifier: Modifier = Modifier,
     screenBoundsHeightPx: Float = 0f
 ) {
-    val context = LocalContext.current
-
     // 上报屏幕可用高度：网格底部边界与屏幕底边对齐
     LaunchedEffect(screenBoundsHeightPx) {
         state.onScreenBounds(screenBoundsHeightPx)
@@ -83,7 +67,7 @@ fun VerseHomeGrid(
 
     // 每次（重新）播种代次变化时读一次快照
     LaunchedEffect(seedGeneration) {
-        snapshot = HomeGridStore.load(context)
+        snapshot = HomeGridStore.load()
         snapshotLoaded = true
     }
 
@@ -130,7 +114,7 @@ fun VerseHomeGrid(
     // 「重置主页布局」：清空快照与当前卡片，按默认布局重新播种
     LaunchedEffect(Unit) {
         HomeGridStore.resetEvents.collect {
-            HomeGridStore.clear(context)
+            HomeGridStore.clear()
             state.cards.map { it.id }.forEach { id -> state.removeCard(id) }
             seeded = false
             snapshot = null
@@ -142,35 +126,37 @@ fun VerseHomeGrid(
     // 布局结算后持久化：播种完成前不写库，否则首次测量的默认布局会覆盖用户快照
     LaunchedEffect(Unit) {
         state.onLayoutCommitted = {
-            if (seeded) HomeGridStore.save(context, state.cards, state.geometry.columns)
+            if (seeded) HomeGridStore.save(state.cards, state.geometry.columns)
         }
     }
 
-    // 卡片移除回调：同步卡片管理器的记录
-    LaunchedEffect(Unit) {
+    // 版本卡片数据源（平台注入）：移除卡片时同步平台记录
+    val versionSource = LocalHomeVersionCardsSource.current
+    LaunchedEffect(versionSource) {
         state.onCardRemoved = { cardId ->
-            VersionCardManager.removeCard(context, cardId)
+            versionSource?.removeCard(cardId)
         }
     }
 
     // 与版本卡片记录保持同步：记录已删除的版本卡片撤出网格，记录存在而网格缺卡时补齐。
     // 等首次布局播种完成后再同步，避免记录先到而把新卡片落到左上角（0,0）。
-    LaunchedEffect(seeded) {
+    val emptySnapshot = remember { mutableStateOf(HomeVersionCardsSnapshot()) }
+    val versionSnapshot by versionSource?.snapshots?.collectAsState(initial = HomeVersionCardsSnapshot())
+        ?: emptySnapshot
+    LaunchedEffect(seeded, versionSource, versionSnapshot) {
         if (!seeded) return@LaunchedEffect
-        VersionCardManager.cards.collect { states ->
-            if (!VersionCardManager.isInitialized()) return@collect
-            val recordIds = states.map { it.record.cardId }.toSet()
-            state.cards
-                .filter { it.type.typeId == HomeCards.VERSION_CARD_TYPE_ID && it.id !in recordIds }
-                .forEach { state.removeCard(it.id) }
-            states.forEach { cardState ->
-                if (state.cards.none { it.id == cardState.record.cardId }) {
-                    state.addCard(
-                        HomeCards.versionCardType(),
-                        cardState.record.cardId,
-                        newVersionCardLayout(state, state.geometry.columns)
-                    )
-                }
+        if (versionSource == null || !versionSnapshot.initialized) return@LaunchedEffect
+        val recordIds = versionSnapshot.cards.map { it.cardId }.toSet()
+        state.cards
+            .filter { it.type.typeId == HomeCards.VERSION_CARD_TYPE_ID && it.id !in recordIds }
+            .forEach { state.removeCard(it.id) }
+        versionSnapshot.cards.forEach { cardState ->
+            if (state.cards.none { it.id == cardState.cardId }) {
+                state.addCard(
+                    HomeCards.versionCardType(),
+                    cardState.cardId,
+                    newVersionCardLayout(state, state.geometry.columns)
+                )
             }
         }
     }
@@ -211,7 +197,7 @@ fun VerseHomeGrid(
 }
 
 /** 确保固定功能卡片存在于网格（id 固定，位置随用户排布持久化） */
-private fun ensureSystemCard(state: CardGridState, type: com.verse.explorer.cardgrid.model.CardType, id: String) {
+private fun ensureSystemCard(state: CardGridState, type: CardType, id: String) {
     if (state.cards.none { it.id == id }) {
         state.addCard(type, id)
     }
