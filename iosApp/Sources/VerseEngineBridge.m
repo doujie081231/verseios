@@ -16,6 +16,26 @@ static NSString *const kVerseEngineLaunchNotification = @"VerseEngineLaunch";
 static NSString *const kVerseEngineInstallNotification = @"VerseEngineInstall";
 static NSString *const kVerseEngineStateNotification = @"VerseEngineState";
 
+/// 按版本号选择渲染器：≤1.16 与 a/b 旧版走 gl4es，其余走 ANGLE（auto）
+static NSString *verseRendererForVersion(NSString *versionId) {
+    if (![versionId isKindOfClass:NSString.class] || versionId.length == 0) {
+        return @"auto";
+    }
+    if ([versionId hasPrefix:@"a"] || [versionId hasPrefix:@"b"]) {
+        return @"libgl4es_114.dylib";
+    }
+    if ([versionId hasPrefix:@"1."]) {
+        NSArray<NSString *> *parts = [versionId componentsSeparatedByString:@"."];
+        if (parts.count >= 2) {
+            NSInteger minor = [parts[1] integerValue];
+            if (minor > 0 && minor <= 16) {
+                return @"libgl4es_114.dylib";
+            }
+        }
+    }
+    return @"auto";
+}
+
 /// Compose UI 与 Amethyst 引擎之间的窄桥：
 /// 只负责「准备账户/实例 → 下载安装 → 等 JIT → 交给 SurfaceViewController 启动 JVM」，
 /// 不含任何启动器界面，页面仍由共享 Compose UI 绘制。
@@ -232,6 +252,12 @@ static NSString *const kVerseEngineStateNotification = @"VerseEngineState";
 }
 
 - (void)launchWithMetadata:(NSDictionary *)metadata {
+    // 1.16 及更早（含旧版/Alpha/Beta）没有 LWJGL3 的 ANGLE 路径，必须走 gl4es
+    NSString *versionId = metadata[@"id"];
+    NSString *renderer = verseRendererForVersion(versionId);
+    setPrefObject(@"video.renderer", renderer);
+    NSLog(@"[VerseEngine] renderer for %@ => %@", versionId, renderer);
+
     if (isJITEnabled(false)) {
         [self presentSurfaceWithMetadata:metadata];
         return;
