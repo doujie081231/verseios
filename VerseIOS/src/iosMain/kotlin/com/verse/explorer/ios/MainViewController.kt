@@ -120,6 +120,9 @@ private fun VerseIOSRoot() {
             engineProgress = (info["progress"] as? NSNumber)?.floatValue ?: engineProgress
             if (state == "error") {
                 engineLaunching = false
+            } else if (state == "installed") {
+                engineLaunching = false
+                (info["versionId"] as? String)?.takeIf { it.isNotBlank() }?.let { installedVersion = it }
             } else if (state == "preparing" || state == "downloading" ||
                 state == "launching" || state == "waiting_jit"
             ) {
@@ -594,7 +597,8 @@ private fun IosVersionDetail(item: VersionListItemUi, onBack: () -> Unit) {
         error = error,
         onBack = onBack,
         onRetry = { reloadKey++ },
-        installHint = "iOS 端暂不支持安装游戏版本，此处仅展示版本信息。"
+        installHint = "点击下方按钮安装该版本（内置 Java 运行时），安装完成后可在主页启动。",
+        onInstall = { VerseEngineBridge.install(item.id) }
     )
 }
 
@@ -665,6 +669,7 @@ private class UserDefaultsKeyValueStore : VerseKeyValueStore {
 @OptIn(ExperimentalForeignApi::class)
 object VerseEngineBridge {
     private const val LAUNCH_NOTIFICATION = "VerseEngineLaunch"
+    private const val INSTALL_NOTIFICATION = "VerseEngineInstall"
 
     /** 读取已安装版本（Amethyst 实例目录下的 versions/<id>/<id>.json） */
     fun firstInstalledVersion(): String? {
@@ -680,5 +685,10 @@ object VerseEngineBridge {
     /** 请求原生层安装并启动指定版本 */
     fun launch(versionId: String) {
         NSNotificationCenter.defaultCenter.postNotificationName(LAUNCH_NOTIFICATION, versionId)
+    }
+
+    /** 只安装指定版本，完成后由原生层回报 installed 状态 */
+    fun install(versionId: String) {
+        NSNotificationCenter.defaultCenter.postNotificationName(INSTALL_NOTIFICATION, versionId)
     }
 }

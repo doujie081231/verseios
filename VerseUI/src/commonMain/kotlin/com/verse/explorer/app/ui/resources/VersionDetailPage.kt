@@ -19,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -62,7 +63,9 @@ fun VersionDetailPage(
     onBack: () -> Unit,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
-    installHint: String? = null
+    installHint: String? = null,
+    installLabel: String = "安装此版本",
+    onInstall: (() -> Unit)? = null
 ) {
     Column(modifier = modifier.fillMaxSize()) {
         Row(
@@ -145,6 +148,22 @@ fun VersionDetailPage(
                                     fontSize = 11.sp,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
                                 )
+                            }
+                        }
+                    }
+                    if (onInstall != null) {
+                        item {
+                            Spacer(Modifier.height(10.dp))
+                            Button(
+                                onClick = onInstall,
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(8.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = VerseColors.PcAccent,
+                                    contentColor = VerseColors.PcAccentText
+                                )
+                            ) {
+                                Text(installLabel, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }

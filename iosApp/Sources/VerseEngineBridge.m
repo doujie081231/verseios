@@ -13,6 +13,7 @@
 extern __weak UIWindow *mainWindow;
 
 static NSString *const kVerseEngineLaunchNotification = @"VerseEngineLaunch";
+static NSString *const kVerseEngineInstallNotification = @"VerseEngineInstall";
 static NSString *const kVerseEngineStateNotification = @"VerseEngineState";
 
 /// Compose UI 与 Amethyst 引擎之间的窄桥：
@@ -22,6 +23,8 @@ static NSString *const kVerseEngineStateNotification = @"VerseEngineState";
 
 @property(nonatomic) MinecraftResourceDownloadTask *task;
 @property(nonatomic, copy) NSString *pendingVersionId;
+/// YES：下载完成后直接启动游戏；NO：只安装，安装完成后通知 Compose 更新当前版本
+@property(nonatomic) BOOL launchAfterInstall;
 
 + (instancetype)sharedBridge;
 
@@ -44,12 +47,23 @@ static NSString *const kVerseEngineStateNotification = @"VerseEngineState";
                                            selector:@selector(handleLaunchNotification:)
                                                name:kVerseEngineLaunchNotification
                                              object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:[self sharedBridge]
+                                           selector:@selector(handleInstallNotification:)
+                                               name:kVerseEngineInstallNotification
+                                             object:nil];
 }
 
 - (void)postState:(NSString *)state message:(NSString *)message progress:(double)progress {
+    [self postState:state message:message progress:progress extra:nil];
+}
+
+- (void)postState:(NSString *)state message:(NSString *)message progress:(double)progress extra:(NSDictionary *)extra {
     NSMutableDictionary *userInfo = [@{@"state": state, @"progress": @(progress)} mutableCopy];
     if (message.length > 0) {
         userInfo[@"message"] = message;
+    }
+    if (extra.count > 0) {
+        [userInfo addEntriesFromDictionary:extra];
     }
     dispatch_async(dispatch_get_main_queue(), ^{
         [NSNotificationCenter.defaultCenter postNotificationName:kVerseEngineStateNotification
@@ -64,11 +78,23 @@ static NSString *const kVerseEngineStateNotification = @"VerseEngineState";
         return;
     }
     dispatch_async(dispatch_get_main_queue(), ^{
-        [self launchVersion:(NSString *)target];
+        self.launchAfterInstall = YES;
+        [self installVersion:(NSString *)target];
     });
 }
 
-- (void)launchVersion:(NSString *)versionId {
+- (void)handleInstallNotification:(NSNotification *)notification {
+    id target = notification.object;
+    if (![target isKindOfClass:NSString.class] || [target length] == 0) {
+        return;
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+        self.launchAfterInstall = NO;
+        [self installVersion:(NSString *)target];
+    });
+}
+
+- (void)installVersion:(NSString *)versionId {
     self.pendingVersionId = versionId;
     [self postState:@"preparing" message:nil progress:0];
 
@@ -171,12 +197,23 @@ static NSString *const kVerseEngineStateNotification = @"VerseEngineState";
 
     [progress removeObserver:self forKeyPath:@"fractionCompleted"];
     NSDictionary *metadata = self.task.metadata;
+    NSString *versionId = self.pendingVersionId;
+    BOOL shouldLaunch = self.launchAfterInstall;
     self.task = nil;
 
     if (metadata == nil) {
         [self postState:@"error" message:@"安装完成后未取到版本元数据" progress:0];
         return;
     }
+
+    if (!shouldLaunch) {
+        [self postState:@"installed"
+                message:@"安装完成"
+               progress:1
+                  extra:@{@"versionId": versionId ?: @""}];
+        return;
+    }
+
     [self postState:@"launching" message:@"正在启动游戏" progress:1];
     [self launchWithMetadata:metadata];
 }
