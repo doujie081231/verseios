@@ -168,6 +168,8 @@ dependencies {
     implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.jar", "*.aar"))))
 
     implementation(project(":VerseCore"))
+    implementation(project(":VerseUIKit"))
+    implementation(project(":VerseUI"))
     implementation(project(":VerseLibrary"))
     implementation(project(":VerseLauncher"))
     implementation(project(":JvmLauncher"))

@@ -1,11 +1,7 @@
 package com.verse.explorer.app.ui.theme
 
-import android.content.Context
-import android.os.Build
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
 import com.materialkolor.PaletteStyle
@@ -255,16 +251,6 @@ fun customColorScheme(seed: Color, style: PaletteStyle, dark: Boolean): ColorSch
         isDark = dark,
         style = style
     )
-
-/**
- * 动态取色（Android 12+ 系统壁纸取色）；低版本回落到第一套命名色板。
- */
-fun dynamicColorSchemeCompat(context: Context, dark: Boolean): ColorScheme {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        return if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-    }
-    return paletteColorScheme(ColorThemeType.EMBERMIRE, dark)
-}
 
 /** 从持久化名称解析颜色主题类型（未知值回落浅色黑白主题） */
 fun colorThemeTypeFrom(name: String): ColorThemeType =

@@ -1,0 +1,22 @@
+{
+  "devices": [
+    { "id": "primary", "logicalWidth": 375, "logicalHeight": 667, "pixelWidth": 750, "pixelHeight": 1334, "scale": 2 },
+    { "id": "secondary", "logicalWidth": 393, "logicalHeight": 852, "pixelWidth": 1179, "pixelHeight": 2556, "scale": 3 }
+  ],
+  "thresholds": {
+    "pixelChannelTolerance": 6,
+    "maxMismatchRatio": 0.002,
+    "deltaEMax": 2.0,
+    "maxGeometryPx": 1,
+    "minSsim": 0.995
+  },
+  "whitelist": {
+    "default": [
+      { "name": "status-bar", "x": 0, "y": 0, "w": 100000, "h": 0, "reason": "系统状态栏高度不同，不参与比对" }
+    ],
+    "home": [],
+    "resources": [],
+    "versions": [],
+    "settings": []
+  }
+}

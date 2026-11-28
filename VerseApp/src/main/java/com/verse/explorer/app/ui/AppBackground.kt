@@ -40,26 +40,6 @@ import kotlinx.coroutines.flow.collectLatest
 import java.io.File
 
 /**
- * 卡片等前景容器色的背景适配：背景有效且不透明度低于 100% 时，
- * 容器色按设置的不透明度降低 alpha 以透出背景画面；否则返回原色。
- */
-@Composable
-fun influencedByBackgroundColor(
-    color: Color,
-    influencedAlpha: Float = VersePersonalization.backgroundOpacity / 100f,
-    enabled: Boolean = true
-): Color {
-    if (!enabled) return color
-    return if (VersePersonalization.backgroundValid &&
-        VersePersonalization.backgroundOpacity < 100
-    ) {
-        color.copy(alpha = influencedAlpha)
-    } else {
-        color
-    }
-}
-
-/**
  * 个性化自定义背景层：按 VersePersonalization 的 style 渲染图片（裁剪铺满）或
  * 视频（循环播放、音量可调、裁剪铺满）。背景层恒为不透明，
  * 内容卡片通过受背景不透明度影响的容器色透出背景画面；

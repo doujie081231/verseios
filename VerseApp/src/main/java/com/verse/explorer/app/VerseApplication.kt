@@ -11,7 +11,10 @@ import androidx.room.Room
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.decode.GifDecoder
+import com.verse.explorer.app.data.VersePersonalization
 import com.verse.explorer.core.data.SettingsRepository
+import com.verse.explorer.uikit.VerseAppearance
+import com.verse.explorer.uikit.VerseAppearanceProvider
 import com.verse.explorer.app.ui.VerseLogger
 import com.verse.explorer.core.account.AccountManager
 import com.verse.explorer.core.account.AuthlibAuthenticator
@@ -78,6 +81,15 @@ class VerseApplication : Application(), ImageLoaderFactory {
         if (isCrashProcess()) return // 崩溃页进程：跳过数据库/JRE 等重初始化
         writeBootLog("Application.onCreate started")
         instance = this
+        // 主题/外观设置注入共享 UI 层：Android 端直接读 VersePersonalization
+        VerseAppearanceProvider.current = object : VerseAppearance {
+            override val darkMode: String get() = VersePersonalization.darkMode
+            override val colorTheme: String get() = VersePersonalization.colorTheme
+            override val themeCustomColor: Int get() = VersePersonalization.themeCustomColor
+            override val paletteStyle: String get() = VersePersonalization.paletteStyle
+            override val backgroundOpacity: Int get() = VersePersonalization.backgroundOpacity
+            override val backgroundValid: Boolean get() = VersePersonalization.backgroundValid
+        }
         // 跟踪前台 Activity（下载中心通知权限请求等一次性 UI 操作使用）
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityCreated(activity: android.app.Activity, savedInstanceState: android.os.Bundle?) {}

@@ -1,0 +1,6 @@
+[
+  { "name": "home.light", "cmds": [["shell", "input", "keyevent", "KEYCODE_HOME"], ["shell", "am", "start", "-n", "com.verse.explorer/com.verse.explorer.app.MainActivity"]], "wait": 3.0 },
+  { "name": "resources.light", "cmds": [["shell", "input", "tap", "300", "1200"]], "wait": 1.5 },
+  { "name": "accounts.light", "cmds": [["shell", "input", "tap", "500", "1200"]], "wait": 1.5 },
+  { "name": "settings.light", "cmds": [["shell", "input", "tap", "650", "1200"]], "wait": 1.5 }
+]

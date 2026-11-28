@@ -24,6 +24,9 @@ dependencyResolutionManagement {
 
 rootProject.name = "VerseExplorerX"
 
+include(":VerseUIKit")
+include(":VerseUI")
+include(":VerseIOS")
 include(":VerseCore")
 include(":VerseLibrary")
 include(":VerseLauncher")
