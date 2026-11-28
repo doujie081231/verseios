@@ -1,4 +1,4 @@
-pluginManagement {
+﻿pluginManagement {
     repositories {
         // 官方仓库优先(镜像仅作国内补充);声明顺序经过 CI 验证
         // KSP 2.3.x 已发布到 Maven Central,gradlePluginPortal 作为兜底
@@ -34,5 +34,4 @@ include(":VerseApp")
 include(":JvmLauncher")
 include(":LayerController")
 include(":Terracotta")
-include(":CardGrid")
 include(":FclCore")

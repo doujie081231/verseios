@@ -17,6 +17,9 @@ kotlin {
     iosSimulatorArm64()
 
     sourceSets {
+        androidMain.dependencies {
+            implementation("androidx.activity:activity-compose:1.9.3")
+        }
         commonMain.dependencies {
             implementation(project(":VerseUIKit"))
             implementation(compose.runtime)

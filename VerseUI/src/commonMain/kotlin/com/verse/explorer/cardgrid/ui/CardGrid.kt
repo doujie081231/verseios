@@ -1,7 +1,6 @@
-package com.verse.explorer.cardgrid.ui
+﻿package com.verse.explorer.cardgrid.ui
 
-import android.annotation.SuppressLint
-import androidx.activity.compose.BackHandler
+import com.verse.explorer.app.ui.VerseBackHandler
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
@@ -130,7 +129,7 @@ private fun CardGridCanvas(
 
     val haptics = LocalHapticFeedback.current
 
-    BackHandler(enabled = state.isAdjusting) {
+    VerseBackHandler(enabled = state.isAdjusting) {
         state.exitAdjusting()
     }
 
@@ -485,7 +484,6 @@ private fun CardGridGlowEffect(state: CardGridState, modifier: Modifier = Modifi
 /**
  * 调整态选中节点，在包围盒四边中央绘制纯色手柄
  */
-@SuppressLint("ModifierNodeInspectableProperties")
 private data class SelectionHandlesElement(
     val color: Color,
     val handleLength: Dp,

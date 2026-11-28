@@ -1,3 +1,5 @@
+﻿@file:OptIn(kotlin.uuid.ExperimentalUuidApi::class)
+
 package com.verse.explorer.cardgrid.state
 
 import androidx.compose.animation.core.Animatable
@@ -32,7 +34,8 @@ import com.verse.explorer.cardgrid.model.ResizeEdge
 import com.verse.explorer.cardgrid.model.computeGridGeometry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
-import java.util.UUID
+import kotlin.uuid.ExperimentalUuidApi
+import kotlin.uuid.Uuid
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -355,7 +358,7 @@ class CardGridState internal constructor(
     /** 追加一张卡片，落在最上最左的空闲位置；传入 [preferredLayout] 时按指定落位 */
     fun addCard(
         type: CardType,
-        id: String = UUID.randomUUID().toString(),
+        id: String = Uuid.random().toString(),
         preferredLayout: CardRect? = null
     ): GridCard? {
         if (cards.any { it.id == id }) return null

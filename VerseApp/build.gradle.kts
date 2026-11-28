@@ -1,4 +1,4 @@
-import com.android.build.api.variant.FilterConfiguration.FilterType.ABI
+﻿import com.android.build.api.variant.FilterConfiguration.FilterType.ABI
 import com.android.build.gradle.tasks.MergeSourceSetFolders
 import java.util.Properties
 
@@ -175,7 +175,6 @@ dependencies {
     implementation(project(":JvmLauncher"))
     implementation(project(":LayerController"))
     implementation(project(":Terracotta"))
-    implementation(project(":CardGrid"))
     implementation(project(":FclCore"))
 
     implementation("androidx.core:core-ktx:1.15.0")
