@@ -192,6 +192,22 @@ fun VerseSettingsPage() {
                 }
                 2 -> {
                     item {
+                        PcCard(title = "触控布局") {
+                            Text(
+                                "打开原生布局编辑器，拖动按钮调整位置与大小；保存后作为默认触控布局",
+                                fontSize = 12.sp,
+                                color = VerseColors.PcTextMuted
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            PcButton(
+                                text = "打开触控布局编辑器",
+                                onClick = { service.openCustomControls() },
+                                variant = PcButtonVariant.OUTLINE,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                    item {
                         PcCard(title = "控制") {
                             PcSwitchRow(
                                 "手势鼠标",

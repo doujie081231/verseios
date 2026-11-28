@@ -7,6 +7,7 @@
 
 #import "LauncherPreferences.h"
 #import "PLProfiles.h"
+#import "CustomControlsViewController.h"
 #import "authenticator/BaseAuthenticator.h"
 #import "utils.h"
 
@@ -99,7 +100,24 @@ static void verse_post_event(NSDictionary *info) {
         dispatch_async(dispatch_get_main_queue(), ^{
             [self shareLatestLog];
         });
+    } else if ([action isEqualToString:@"ui.customControls"]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self presentCustomControls];
+        });
     }
+}
+
+/// 复用紫水晶自带的布局编辑器：拖动、缩放、保存都走引擎原有实现
+- (void)presentCustomControls {
+    CustomControlsViewController *controller = [[CustomControlsViewController alloc] init];
+    controller.modalPresentationStyle = UIModalPresentationOverFullScreen;
+    controller.getDefaultCtrl = ^NSString *() {
+        return getPrefObject(@"control.default_ctrl");
+    };
+    controller.setDefaultCtrl = ^(NSString *name) {
+        setPrefObject(@"control.default_ctrl", name);
+    };
+    [[self presentingController] presentViewController:controller animated:YES completion:nil];
 }
 
 #pragma mark - 设置

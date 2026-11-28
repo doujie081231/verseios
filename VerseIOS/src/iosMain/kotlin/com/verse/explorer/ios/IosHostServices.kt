@@ -172,6 +172,10 @@ internal class IosEngineSettingsService : VerseEngineSettingsService {
     }
 
     override fun memoryRangeMb(): IntRange = 512..4096
+
+    override fun openCustomControls() {
+        hostRequest("ui.customControls")
+    }
 }
 
 internal class IosLanService : VerseLanService {

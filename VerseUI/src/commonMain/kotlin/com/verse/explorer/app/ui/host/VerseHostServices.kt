@@ -52,6 +52,8 @@ interface VerseEngineSettingsService {
     /** 已安装的 Java 运行时（版本号 -> 展示名） */
     fun javaRuntimes(): List<Pair<String, String>> = emptyList()
     fun memoryRangeMb(): IntRange = 512..4096
+    /** 打开平台自带的触控布局编辑器；不支持的平台为空操作 */
+    fun openCustomControls() = Unit
 }
 
 object VerseEngineSettingsProvider {
