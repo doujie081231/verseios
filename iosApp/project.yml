@@ -68,6 +68,9 @@ targets:
         LSApplicationQueriesSchemes:
           - filza
           - shareddocuments
+          - stikjit
+          - sidestore
+          - altstore
         # 由 VerseSceneDelegate 承载 Compose UI，引擎沿用 Amethyst 的 Scene 生命周期
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false

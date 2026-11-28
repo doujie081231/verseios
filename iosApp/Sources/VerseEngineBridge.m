@@ -188,11 +188,22 @@ static NSString *const kVerseEngineStateNotification = @"VerseEngineState";
     }
 
     // iOS 17.4+：通过 StikDebug 的 URL Scheme 请求附加调试器以开启 JIT
+    NSURL *jitURL = nil;
     if (@available(iOS 17.4, *)) {
         NSString *urlString = [NSString stringWithFormat:@"stikjit://enable-jit?bundle-id=%@&pid=%d",
                                NSBundle.mainBundle.bundleIdentifier, getpid()];
-        [UIApplication.sharedApplication openURL:[NSURL URLWithString:urlString] options:@{} completionHandler:nil];
+        jitURL = [NSURL URLWithString:urlString];
+    } else if (@available(iOS 16.7, *)) {
+        jitURL = [NSURL URLWithString:[NSString stringWithFormat:@"sidestore://sidejit-enable?pid=%d", getpid()]];
     }
+
+    if (jitURL == nil || ![UIApplication.sharedApplication canOpenURL:jitURL]) {
+        [self postState:@"error" message:@"未安装 JIT 工具" progress:0];
+        showDialog(localize(@"Error", nil),
+                   @"未检测到 JIT。请先安装 StikDebug（或 SideStore），为 Verse 开启 JIT 后再启动游戏。");
+        return;
+    }
+    [UIApplication.sharedApplication openURL:jitURL options:@{} completionHandler:nil];
 
     [self postState:@"waiting_jit" message:@"等待 JIT 启用" progress:1];
     __weak typeof(self) weakSelf = self;
