@@ -17,14 +17,20 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.ComposeUIViewController
 import com.verse.explorer.app.ui.LauncherShell
 import com.verse.explorer.app.ui.Screen
+import com.verse.explorer.app.ui.decodeImageBitmap
 import com.verse.explorer.app.ui.home.HomePageContent
 import com.verse.explorer.app.ui.home.VerseKeyValueStore
 import com.verse.explorer.app.ui.home.VerseStorageProvider
 import com.verse.explorer.app.ui.resources.DownloadPageFrame
+import com.verse.explorer.app.ui.resources.ModListItemUi
+import com.verse.explorer.app.ui.resources.ModsSearchPage
+import com.verse.explorer.app.ui.resources.RemoteImageLoader
 import com.verse.explorer.app.ui.resources.ResourceCenterScreen
 import com.verse.explorer.app.ui.resources.VersionListItemUi
 import com.verse.explorer.app.ui.resources.VersionsList
 import com.verse.explorer.app.ui.resources.VersionsPageKind
+import com.verse.explorer.shared.resource.ModSummary
+import com.verse.explorer.shared.resource.ModrinthRepository
 import com.verse.explorer.shared.version.CategorizedVersions
 import com.verse.explorer.shared.version.RemoteVersion
 import com.verse.explorer.shared.version.VersionManifest
@@ -39,6 +45,10 @@ import platform.UIKit.UIViewController
 fun MainViewController(): UIViewController {
     // 主页布局持久化：iOS 使用 NSUserDefaults，键名与 Android 语义一致
     VerseStorageProvider.store = UserDefaultsKeyValueStore()
+    // 远程图片：模组图标等由共享 Ktor 拉取字节，平台解码器转位图
+    RemoteImageLoader.load = { url ->
+        ModrinthRepository.fetchBytes(url)?.let { decodeImageBitmap(it) }
+    }
     return ComposeUIViewController {
         VerseExplorerTheme { VerseIOSRoot() }
     }
@@ -79,18 +89,126 @@ private fun VerseIOSRoot() {
 @Composable
 private fun IosResourceCenter() {
     ResourceCenterScreen { index, entry ->
-        if (index == 0) {
-            IosDownloadPage()
-        } else {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(
-                    text = "${entry.label} · iOS 端暂未接入",
-                    fontSize = 12.sp,
-                    color = VerseColors.PcTextMuted
-                )
+        when (index) {
+            0 -> IosDownloadPage()
+            2 -> IosModsPage()
+            else -> {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                        text = "${entry.label} · iOS 端暂未接入",
+                        fontSize = 12.sp,
+                        color = VerseColors.PcTextMuted
+                    )
+                }
             }
         }
     }
+}
+
+/** 模组搜索：Modrinth 实时数据，加载/错误/空态与列表样式由共享层渲染 */
+@Composable
+private fun IosModsPage() {
+    var query by remember { mutableStateOf("") }
+    var submittedQuery by remember { mutableStateOf("") }
+    var loaderFilter by rememberSaveable { mutableStateOf("自动") }
+    var versionFilter by rememberSaveable { mutableStateOf("自动") }
+    var sourceFilter by rememberSaveable { mutableStateOf("") }
+    var page by remember { mutableIntStateOf(0) }
+    var totalHits by remember { mutableIntStateOf(0) }
+    var items by remember { mutableStateOf<List<ModListItemUi>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var reloadKey by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(submittedQuery, loaderFilter, versionFilter, sourceFilter, page, reloadKey) {
+        if (sourceFilter == "curseforge") {
+            loading = false
+            error = null
+            items = emptyList()
+            totalHits = 0
+            return@LaunchedEffect
+        }
+        loading = true
+        error = null
+        try {
+            val result = ModrinthRepository.search(
+                query = submittedQuery,
+                loader = when (loaderFilter) {
+                    "自动", "全部" -> null
+                    else -> loaderFilter.lowercase()
+                },
+                gameVersion = when (versionFilter) {
+                    "自动", "全部" -> null
+                    else -> versionFilter
+                },
+                page = page
+            )
+            totalHits = result.totalHits
+            items = result.items.map { it.toUiItem() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            error = "获取模组列表失败: ${e.message}"
+        } finally {
+            loading = false
+        }
+    }
+
+    ModsSearchPage(
+        query = query,
+        onQueryChange = { query = it },
+        onSearch = {
+            page = 0
+            submittedQuery = query
+        },
+        loaderFilter = loaderFilter,
+        onLoaderChange = {
+            loaderFilter = it
+            page = 0
+        },
+        versionFilter = versionFilter,
+        onVersionChange = {
+            versionFilter = it
+            page = 0
+        },
+        sourceFilter = sourceFilter,
+        onSourceChange = {
+            sourceFilter = it
+            page = 0
+        },
+        totalHits = totalHits,
+        currentPage = page,
+        loading = loading,
+        error = error,
+        items = items,
+        onRetry = { reloadKey++ },
+        onItemClick = {},
+        onPrevPage = { if (page > 0) page-- },
+        onNextPage = { if ((page + 1) * 15 < totalHits) page++ },
+        emptyText = if (sourceFilter == "curseforge") "CurseForge 在 iOS 端暂未接入" else "未找到模组"
+    )
+}
+
+private fun ModSummary.toUiItem(): ModListItemUi {
+    val loader = loaders.firstOrNull {
+        it.lowercase() in setOf("fabric", "forge", "neoforge", "quilt")
+    }
+    val loaderLabel = when (loader?.lowercase()) {
+        "fabric" -> "Fabric"
+        "forge" -> "Forge"
+        "neoforge" -> "NeoForge"
+        "quilt" -> "Quilt"
+        else -> null
+    }
+    return ModListItemUi(
+        id = id,
+        title = title,
+        author = author,
+        downloads = downloads,
+        iconUrl = iconUrl,
+        loaderLabel = loaderLabel,
+        versionLabel = gameVersions.firstOrNull()
+    )
 }
 
 @Composable

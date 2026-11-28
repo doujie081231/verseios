@@ -1,13 +1,10 @@
 package com.verse.explorer.shared.version
 
-import io.ktor.client.HttpClient
+import com.verse.explorer.shared.net.verseHttpClient
 import io.ktor.client.call.body
-import io.ktor.client.plugins.HttpTimeout
-import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.http.HttpHeaders
-import io.ktor.serialization.kotlinx.json.json
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -16,7 +13,6 @@ import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.TimeSource
 
@@ -56,23 +52,6 @@ object VersionManifestRepository {
         // 旧官方域名：部分网络下 piston-meta 不可达时可兜底
         "https://launchermeta.mojang.com/mc/game/version_manifest.json"
     )
-
-    private val jsonFormat = Json {
-        ignoreUnknownKeys = true
-        isLenient = true
-    }
-
-    private val client = HttpClient {
-        expectSuccess = true
-        install(ContentNegotiation) {
-            json(jsonFormat)
-        }
-        install(HttpTimeout) {
-            connectTimeoutMillis = 15_000
-            requestTimeoutMillis = 20_000
-            socketTimeoutMillis = 20_000
-        }
-    }
 
     /** 并发下载去重：启动预热与页面首帧可能同时触发，避免重复联网 */
     private val mutex = Mutex()
@@ -163,7 +142,7 @@ object VersionManifestRepository {
     }
 
     private suspend fun fetchFrom(url: String): VersionManifest {
-        val dto: ManifestDto = client.get(url) {
+        val dto: ManifestDto = verseHttpClient.get(url) {
             header(HttpHeaders.Accept, "application/json")
             header(HttpHeaders.UserAgent, "VerseExplorerX/1.0")
         }.body()
