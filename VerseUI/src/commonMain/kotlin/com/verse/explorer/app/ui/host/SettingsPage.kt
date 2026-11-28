@@ -141,9 +141,9 @@ fun VerseSettingsPage() {
                                     color = VerseColors.PcTextMuted
                                 )
                             } else {
-                                runtimes.forEach { (version, label) ->
+                                runtimes.forEach { (_, label) ->
                                     Text(
-                                        "$label（Java $version）",
+                                        label,
                                         fontSize = 13.sp,
                                         color = VerseColors.PcTextSecondary,
                                         modifier = Modifier.padding(vertical = 3.dp)

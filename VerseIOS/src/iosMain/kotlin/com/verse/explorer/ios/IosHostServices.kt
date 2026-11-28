@@ -6,9 +6,6 @@ import com.verse.explorer.app.ui.host.VerseEngineSettings
 import com.verse.explorer.app.ui.host.VerseEngineSettingsService
 import com.verse.explorer.app.ui.host.VerseLanService
 import com.verse.explorer.app.ui.host.VerseTransferService
-import platform.Foundation.NSArray
-import platform.Foundation.NSDictionary
-import platform.Foundation.NSMutableDictionary
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSNumber
 import platform.Foundation.NSOperationQueue
@@ -18,39 +15,31 @@ import platform.Foundation.NSUserDefaults
  * iOS 宿主服务：通过通知与 App 内的 ObjC 桥（VerseHostBridge / VerseTransferBridge）通信，
  * 共享 UI 只依赖 [com.verse.explorer.app.ui.host] 下的接口，不需要 cinterop。
  *
- * 同步请求/响应：Kotlin 侧创建一个 NSMutableDictionary 作为响应容器，放进通知的 userInfo；
- * 原生层在通知回调里直接写入该容器（通知在主线程同步派发），返回后即可读取。
+ * 请求是单向的（Kotlin → ObjC），查询结果由原生层写入 NSUserDefaults，
+ * 通知同步派发后立刻读取；避免把 Kotlin 集合/可变字典跨语言传递造成的桥接差异。
  */
 private const val HOST_REQUEST = "VerseHostRequest"
 private const val HOST_EVENT = "VerseHostEvent"
 
-private fun hostRequest(action: String, vararg params: Pair<String, Any?>): NSMutableDictionary {
-    val response = NSMutableDictionary()
-    val userInfo = mutableMapOf<Any?, Any?>("action" to action, "response" to response)
+private val defaults: NSUserDefaults get() = NSUserDefaults.standardUserDefaults
+
+private fun hostRequest(action: String, vararg params: Pair<String, Any?>) {
+    val userInfo = mutableMapOf<Any?, Any?>("action" to action)
     params.forEach { (key, value) ->
         if (value != null) {
             userInfo[key] = value
         }
     }
     NSNotificationCenter.defaultCenter.postNotificationName(HOST_REQUEST, null, userInfo)
-    return response
 }
 
-private fun NSDictionary.intValue(key: String, fallback: Int): Int =
-    (objectForKey(key) as? NSNumber)?.intValue ?: fallback
-
-private fun NSDictionary.boolValue(key: String, fallback: Boolean): Boolean =
-    (objectForKey(key) as? NSNumber)?.boolValue ?: fallback
-
-private fun NSDictionary.stringValue(key: String): String? = objectForKey(key) as? String
-
-private fun NSArray.toAnyList(): List<Any?> =
-    (0 until count.toInt()).map { objectAtIndex(it.toULong()) }
-
-private fun NSDictionary.option(): Pair<String, String>? {
-    val id = stringValue("id") ?: return null
-    return id to (stringValue("label") ?: id)
-}
+private val rendererOptions = listOf(
+    "auto" to "自动（Metal / ANGLE）",
+    "libgl4es_114.dylib" to "OpenGL 4.1（gl4es）",
+    "libtinygl4angle.dylib" to "Metal（ANGLE）",
+    "libmobileglues.dylib" to "MobileGlues",
+    "libOSMesa.8.dylib" to "Mesa（软件渲染）"
+)
 
 /** 原生层异步事件的统一分发：回调在主线程执行 */
 private object HostEvents {
@@ -103,17 +92,17 @@ private fun Map<Any?, Any?>.progress(): Float =
 
 internal class IosAccountService : VerseAccountService {
     override fun list(): List<VerseAccountUi> {
-        val array = hostRequest("accounts.list").objectForKey("result") as? NSArray
-            ?: return emptyList()
-        return array.toAnyList().mapNotNull { entry ->
-            val map = entry as? NSDictionary ?: return@mapNotNull null
-            val id = map.stringValue("id") ?: return@mapNotNull null
+        hostRequest("accounts.list")
+        val raw = defaults.stringForKey("verse.accounts.list") ?: return emptyList()
+        return raw.split('\n').filter { it.isNotBlank() }.mapNotNull { line ->
+            val parts = line.split('\t')
+            if (parts.size < 5) return@mapNotNull null
             VerseAccountUi(
-                id = id,
-                username = map.stringValue("username") ?: return@mapNotNull null,
-                type = map.stringValue("type") ?: "offline",
-                detail = map.stringValue("detail") ?: "",
-                selected = map.boolValue("selected", false)
+                id = parts[0],
+                username = parts[1],
+                type = parts[2],
+                detail = parts[3],
+                selected = parts[4] == "1"
             )
         }
     }
@@ -146,17 +135,18 @@ internal class IosAccountService : VerseAccountService {
 
 internal class IosEngineSettingsService : VerseEngineSettingsService {
     override fun load(): VerseEngineSettings {
-        val result = hostRequest("settings.load").objectForKey("result") as? NSDictionary
-            ?: return defaultSettings()
+        hostRequest("settings.load")
+        val memory = defaults.integerForKey("verse.settings.memoryMb").toInt()
         return VerseEngineSettings(
-            memoryMb = result.intValue("memoryMb", 1024),
-            resolutionPercent = result.intValue("resolutionPercent", 100).coerceIn(25, 150),
-            renderer = result.stringValue("renderer")?.ifBlank { "auto" } ?: "auto",
-            maxFramerate = result.boolValue("maxFramerate", true),
-            performanceHud = result.boolValue("performanceHud", false),
-            debugLogging = result.boolValue("debugLogging", false),
-            gestureMouse = result.boolValue("gestureMouse", true),
-            gyroscope = result.boolValue("gyroscope", false)
+            memoryMb = if (memory > 0) memory else 1024,
+            resolutionPercent = defaults.integerForKey("verse.settings.resolutionPercent")
+                .toInt().coerceIn(25, 150),
+            renderer = defaults.stringForKey("verse.settings.renderer") ?: "auto",
+            maxFramerate = defaults.boolForKey("verse.settings.maxFramerate"),
+            performanceHud = defaults.boolForKey("verse.settings.performanceHud"),
+            debugLogging = defaults.boolForKey("verse.settings.debugLogging"),
+            gestureMouse = defaults.boolForKey("verse.settings.gestureMouse"),
+            gyroscope = defaults.boolForKey("verse.settings.gyroscope")
         )
     }
 
@@ -174,16 +164,12 @@ internal class IosEngineSettingsService : VerseEngineSettingsService {
         )
     }
 
-    override fun rendererOptions(): List<Pair<String, String>> {
-        val array = hostRequest("settings.renderers").objectForKey("result") as? NSArray
-            ?: return emptyList()
-        return array.toAnyList().mapNotNull { (it as? NSDictionary)?.option() }
-    }
+    override fun rendererOptions(): List<Pair<String, String>> = rendererOptions
 
     override fun javaRuntimes(): List<Pair<String, String>> {
-        val array = hostRequest("settings.java").objectForKey("result") as? NSArray
-            ?: return emptyList()
-        return array.toAnyList().mapNotNull { (it as? NSDictionary)?.option() }
+        hostRequest("settings.java")
+        val raw = defaults.stringForKey("verse.java.list") ?: return emptyList()
+        return raw.split(',').filter { it.isNotBlank() }.map { "Java $it" to "Java $it" }
     }
 
     override fun memoryRangeMb(): IntRange = 512..4096
@@ -195,13 +181,14 @@ internal class IosEngineSettingsService : VerseEngineSettingsService {
 
 internal class IosLanService : VerseLanService {
     override fun localIps(): List<String> {
-        val array = hostRequest("lan.info").objectForKey("result") as? NSArray ?: return emptyList()
-        return array.toAnyList().mapNotNull { it as? String }
+        hostRequest("lan.info")
+        val raw = defaults.stringForKey("verse.lan.ips") ?: return emptyList()
+        return raw.split('\n').filter { it.isNotBlank() }
     }
 
     override fun isMultiplayerEnabled(): Boolean {
-        val response = hostRequest("lan.info")
-        return (response.objectForKey("multiplayer") as? NSNumber)?.boolValue ?: false
+        hostRequest("lan.info")
+        return defaults.boolForKey("verse.multiplayerEnabled")
     }
 
     override fun setMultiplayerEnabled(enabled: Boolean) {
@@ -279,10 +266,10 @@ internal class IosTransferService : VerseTransferService {
     }
 
     override fun saveDirectoryLabel(): String? =
-        saveDir ?: NSUserDefaults.standardUserDefaults.stringForKey("verse.transferSaveLabel")
+        saveDir ?: defaults.stringForKey("verse.transferSaveLabel")
 
     override fun receive(code: String, onProgress: (Float) -> Unit, onResult: (Boolean, String) -> Unit) {
-        val dir = saveDir ?: NSUserDefaults.standardUserDefaults.stringForKey("verse.transferSaveDir")
+        val dir = saveDir ?: defaults.stringForKey("verse.transferSaveDir")
         if (dir.isNullOrBlank()) {
             onResult(false, "请先选择保存位置")
             return
