@@ -32,9 +32,11 @@ targets:
       - path: ../third_party/Amethyst-iOS/Natives/external/AFNetworking/UIKit+AFNetworking
       - path: ../third_party/Amethyst-iOS/Natives/external/DBNumberedSlider/Classes
       - path: ../third_party/Amethyst-iOS/Natives/external/NRFileManager
-      - path: ../third_party/Amethyst-iOS/Natives/external/fishhook
-      - path: ../third_party/Amethyst-iOS/Natives/external/ballpa1n
-      - path: ../third_party/Amethyst-iOS/Natives/external/mach
+      # 只编译源码，避免 README/LICENSE 等文档被当作资源重复拷贝
+      - path: ../third_party/Amethyst-iOS/Natives/external/fishhook/fishhook.c
+      - path: ../third_party/Amethyst-iOS/Natives/external/ballpa1n/HostManager.c
+      - path: ../third_party/Amethyst-iOS/Natives/external/ballpa1n/wrapped/HostManagerBridge.m
+      - path: ../third_party/Amethyst-iOS/Natives/external/mach/mach_excServer.c
     info:
       path: Sources/Info.plist
       properties:
