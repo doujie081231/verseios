@@ -1,0 +1,418 @@
+#import <UIKit/UIKit.h>
+#import <AuthenticationServices/AuthenticationServices.h>
+#import <ifaddrs.h>
+#import <arpa/inet.h>
+#import <net/if.h>
+#import <netinet/in.h>
+
+#import "LauncherPreferences.h"
+#import "PLProfiles.h"
+#import "authenticator/BaseAuthenticator.h"
+#import "utils.h"
+
+// 定义在 Amethyst 的 UIKit+hook.m 中
+extern __weak UIWindow *mainWindow;
+
+static NSString *const kVerseHostRequest = @"VerseHostRequest";
+static NSString *const kVerseHostEvent = @"VerseHostEvent";
+
+/// 从共享 Compose 层到原生层的最小宿主桥：
+/// 设置读写、账户管理、局域网信息、日志分享。
+/// 请求通过 NSNotificationCenter 同步回填（Kotlin 侧传入 NSMutableDictionary 作为 userInfo），
+/// 需要弹窗/网络等异步动作则通过 VerseHostEvent 回传结果。
+@interface VerseHostBridge : NSObject <ASWebAuthenticationPresentationContextProviding>
+@property(nonatomic) ASWebAuthenticationSession *authSession;
++ (instancetype)shared;
+@end
+
+@implementation VerseHostBridge
+
++ (instancetype)shared {
+    static VerseHostBridge *bridge;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        bridge = [VerseHostBridge new];
+    });
+    return bridge;
+}
+
++ (void)load {
+    [NSNotificationCenter.defaultCenter addObserver:[self shared]
+                                           selector:@selector(handleRequest:)
+                                               name:kVerseHostRequest
+                                             object:nil];
+}
+
+#pragma mark - 事件与工具
+
+static void verse_post_event(NSDictionary *info) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [NSNotificationCenter.defaultCenter postNotificationName:kVerseHostEvent
+                                                          object:nil
+                                                        userInfo:info];
+    });
+}
+
+- (UIViewController *)presentingController {
+    UIViewController *root = mainWindow.rootViewController;
+    while (root.presentedViewController != nil) {
+        root = root.presentedViewController;
+    }
+    return root;
+}
+
+#pragma mark - 请求分发
+
+- (void)handleRequest:(NSNotification *)notification {
+    NSMutableDictionary *info = (NSMutableDictionary *)notification.userInfo;
+    NSString *action = info[@"action"];
+    if (![action isKindOfClass:NSString.class]) {
+        return;
+    }
+
+    if ([action isEqualToString:@"settings.load"]) {
+        [self handleSettingsLoad:info];
+    } else if ([action isEqualToString:@"settings.save"]) {
+        [self handleSettingsSave:info];
+    } else if ([action isEqualToString:@"settings.renderers"]) {
+        [self handleRendererOptions:info];
+    } else if ([action isEqualToString:@"settings.java"]) {
+        [self handleJavaRuntimes:info];
+    } else if ([action isEqualToString:@"accounts.list"]) {
+        [self handleAccountsList:info];
+    } else if ([action isEqualToString:@"accounts.createOffline"]) {
+        [self handleCreateOffline:info];
+    } else if ([action isEqualToString:@"accounts.select"]) {
+        [self handleSelectAccount:info];
+    } else if ([action isEqualToString:@"accounts.delete"]) {
+        [self handleDeleteAccount:info];
+    } else if ([action isEqualToString:@"accounts.microsoft"]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self handleMicrosoftLogin];
+        });
+    } else if ([action isEqualToString:@"lan.info"]) {
+        [self handleLanInfo:info];
+    } else if ([action isEqualToString:@"lan.multiplayer.set"]) {
+        [NSUserDefaults.standardUserDefaults setBool:[info[@"enabled"] boolValue]
+                                              forKey:@"verse.multiplayerEnabled"];
+    } else if ([action isEqualToString:@"lan.shareLog"]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self shareLatestLog];
+        });
+    }
+}
+
+#pragma mark - 设置
+
+- (void)handleSettingsLoad:(NSMutableDictionary *)info {
+    NSMutableDictionary *result = [NSMutableDictionary dictionary];
+    result[@"memoryMb"] = @(getPrefInt(@"java.allocated_memory"));
+    result[@"resolutionPercent"] = @(getPrefInt(@"video.resolution"));
+    result[@"renderer"] = getPrefObject(@"video.renderer") ?: @"auto";
+    result[@"maxFramerate"] = @(getPrefBool(@"video.max_framerate"));
+    result[@"performanceHud"] = @(getPrefBool(@"video.performance_hud"));
+    result[@"debugLogging"] = @(getPrefBool(@"general.debug_logging"));
+    result[@"gestureMouse"] = @(getPrefBool(@"control.gesture_mouse"));
+    result[@"gyroscope"] = @(getPrefBool(@"control.gyroscope_enable"));
+    info[@"result"] = result;
+}
+
+- (void)handleSettingsSave:(NSMutableDictionary *)info {
+    if (info[@"memoryMb"] != nil) {
+        setPrefInt(@"java.allocated_memory", [info[@"memoryMb"] integerValue]);
+    }
+    if (info[@"resolutionPercent"] != nil) {
+        setPrefInt(@"video.resolution", [info[@"resolutionPercent"] integerValue]);
+    }
+    if (info[@"renderer"] != nil) {
+        setPrefObject(@"video.renderer", info[@"renderer"]);
+    }
+    if (info[@"maxFramerate"] != nil) {
+        setPrefBool(@"video.max_framerate", [info[@"maxFramerate"] boolValue]);
+    }
+    if (info[@"performanceHud"] != nil) {
+        setPrefBool(@"video.performance_hud", [info[@"performanceHud"] boolValue]);
+    }
+    if (info[@"debugLogging"] != nil) {
+        setPrefBool(@"general.debug_logging", [info[@"debugLogging"] boolValue]);
+    }
+    if (info[@"gestureMouse"] != nil) {
+        setPrefBool(@"control.gesture_mouse", [info[@"gestureMouse"] boolValue]);
+    }
+    if (info[@"gyroscope"] != nil) {
+        setPrefBool(@"control.gyroscope_enable", [info[@"gyroscope"] boolValue]);
+    }
+    info[@"result"] = @YES;
+}
+
+- (void)handleRendererOptions:(NSMutableDictionary *)info {
+    NSArray *keys = getRendererKeys(NO);
+    NSArray *labels = @[
+        localize(@"preference.title.renderer.debug.auto", nil),
+        localize(@"preference.title.renderer.debug.gl4es", nil),
+        localize(@"preference.title.renderer.debug.angle", nil),
+        localize(@"preference.title.renderer.debug.mg", nil),
+        localize(@"preference.title.renderer.debug.zink", nil)
+    ];
+    NSMutableArray *options = [NSMutableArray array];
+    for (NSUInteger i = 0; i < keys.count; i++) {
+        NSString *key = keys[i];
+        NSString *label = i < labels.count ? labels[i] : key;
+        [options addObject:@{@"id": key, @"label": label}];
+    }
+    info[@"result"] = options;
+}
+
+- (void)handleJavaRuntimes:(NSMutableDictionary *)info {
+    NSDictionary *homes = getPrefObject(@"java.java_homes");
+    NSMutableArray *options = [NSMutableArray array];
+    NSMutableArray *versions = [NSMutableArray array];
+    for (NSString *key in homes.allKeys) {
+        if (key.integerValue > 0) {
+            [versions addObject:key];
+        }
+    }
+    [versions sortUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
+        return [a integerValue] < [b integerValue] ? NSOrderedAscending : NSOrderedDescending;
+    }];
+    for (NSString *version in versions) {
+        [options addObject:@{@"id": version, @"label": [NSString stringWithFormat:@"Java %@", version]}];
+    }
+    info[@"result"] = options;
+}
+
+#pragma mark - 账户
+
+- (NSString *)accountsDir {
+    return [NSString stringWithFormat:@"%s/accounts", getenv("AME_HOME")];
+}
+
+- (NSArray *)accountFiles {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *dir = [self accountsDir];
+    [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+    NSArray *files = [fm contentsOfDirectoryAtPath:dir error:nil];
+    NSMutableArray *jsonFiles = [NSMutableArray array];
+    for (NSString *file in files) {
+        if ([file hasSuffix:@".json"]) {
+            [jsonFiles addObject:file];
+        }
+    }
+    return jsonFiles;
+}
+
+- (void)handleAccountsList:(NSMutableDictionary *)info {
+    NSString *selected = getPrefObject(@"internal.selected_account");
+    NSMutableArray *accounts = [NSMutableArray array];
+    for (NSString *file in [self accountFiles]) {
+        NSString *path = [[self accountsDir] stringByAppendingPathComponent:file];
+        NSDictionary *data = parseJSONFromFile(path);
+        NSString *username = data[@"username"];
+        if (username.length == 0) {
+            continue;
+        }
+        NSString *type = data[@"xboxGamertag"] != nil ? @"microsoft" : @"offline";
+        NSString *detail = data[@"xboxGamertag"] ?: @"离线账户";
+        if ([username hasPrefix:@"Demo."]) {
+            detail = @"演示账户";
+        }
+        [accounts addObject:@{
+            @"id": file,
+            @"username": username,
+            @"type": type,
+            @"detail": detail,
+            @"selected": @([username isEqualToString:selected])
+        }];
+    }
+    info[@"result"] = accounts;
+}
+
+- (void)handleCreateOffline:(NSMutableDictionary *)info {
+    NSString *name = info[@"username"];
+    if (![name isKindOfClass:NSString.class] || name.length < 3 || name.length > 16) {
+        verse_post_event(@{
+            @"action": @"accounts.changed",
+            @"success": @NO,
+            @"message": @"名称需为 3-16 个字符"
+        });
+        return;
+    }
+    LocalAuthenticator *auth = [[LocalAuthenticator alloc] initWithInput:name];
+    [auth loginWithCallback:^(id status, BOOL success) {
+        if (success) {
+            setPrefObject(@"internal.selected_account", name);
+        }
+        verse_post_event(@{
+            @"action": @"accounts.changed",
+            @"success": @(success),
+            @"message": success ? @"" : (status ? [status description] : @"创建失败")
+        });
+    }];
+}
+
+- (void)handleSelectAccount:(NSMutableDictionary *)info {
+    NSString *name = info[@"username"];
+    if (![name isKindOfClass:NSString.class] || name.length == 0) {
+        return;
+    }
+    id auth = [BaseAuthenticator loadSavedName:name];
+    if (auth == nil) {
+        verse_post_event(@{
+            @"action": @"accounts.changed",
+            @"success": @NO,
+            @"message": @"账户文件不存在"
+        });
+        return;
+    }
+    [auth refreshTokenWithCallback:^(id status, BOOL success) {
+        if (success) {
+            setPrefObject(@"internal.selected_account", name);
+        }
+        verse_post_event(@{
+            @"action": @"accounts.changed",
+            @"success": @(success),
+            @"message": success ? @"" : (status ? [status description] : @"登录失效，请重新登录")
+        });
+    }];
+}
+
+- (void)handleDeleteAccount:(NSMutableDictionary *)info {
+    NSString *name = info[@"username"];
+    if (![name isKindOfClass:NSString.class] || name.length == 0) {
+        return;
+    }
+    NSString *path = [NSString stringWithFormat:@"%s/accounts/%@.json", getenv("AME_HOME"), name];
+    [NSFileManager.defaultManager removeItemAtPath:path error:nil];
+    NSString *selected = getPrefObject(@"internal.selected_account");
+    if ([selected isEqualToString:name]) {
+        setPrefObject(@"internal.selected_account", nil);
+    }
+    verse_post_event(@{@"action": @"accounts.changed", @"success": @YES, @"message": @""});
+}
+
+- (void)handleMicrosoftLogin {
+    NSURL *url = [NSURL URLWithString:@"https://login.live.com/oauth20_authorize.srf?client_id=00000000402b5328&response_type=code&scope=service%3A%3Auser.auth.xboxlive.com%3A%3AMBI_SSL&redirect_url=https%3A%2F%2Flogin.live.com%2Foauth20_desktop.srf"];
+    __weak typeof(self) weakSelf = self;
+    self.authSession =
+        [[ASWebAuthenticationSession alloc] initWithURL:url
+        callbackURLScheme:@"ms-xal-00000000402b5328"
+        completionHandler:^(NSURL * _Nullable callbackURL, NSError * _Nullable error)
+    {
+        typeof(self) strongSelf = weakSelf;
+        strongSelf.authSession = nil;
+        if (callbackURL == nil) {
+            if (error.code != ASWebAuthenticationSessionErrorCodeCanceledLogin) {
+                verse_post_event(@{
+                    @"action": @"accounts.changed",
+                    @"success": @NO,
+                    @"message": error.localizedDescription ?: @"登录已取消"
+                });
+            }
+            return;
+        }
+        NSMutableDictionary *queryItems = [NSMutableDictionary dictionary];
+        for (NSURLQueryItem *item in [NSURLComponents componentsWithString:callbackURL.absoluteString].queryItems) {
+            if (item.name.length > 0) {
+                queryItems[item.name] = item.value ?: @"";
+            }
+        }
+        if (queryItems[@"code"].length == 0) {
+            NSString *message = queryItems[@"error_description"] ?: @"未获取到授权码";
+            verse_post_event(@{
+                @"action": @"accounts.changed",
+                @"success": @NO,
+                @"message": message
+            });
+            return;
+        }
+        [[[MicrosoftAuthenticator alloc] initWithInput:queryItems[@"code"]] loginWithCallback:^(id status, BOOL success) {
+            NSString *username = nil;
+            if ([status isKindOfClass:NSString.class] && success) {
+                username = status;
+            } else if (status == nil && success && BaseAuthenticator.current.authData[@"username"] != nil) {
+                username = BaseAuthenticator.current.authData[@"username"];
+            }
+            if (success && username.length > 0) {
+                setPrefObject(@"internal.selected_account", username);
+            }
+            verse_post_event(@{
+                @"action": @"accounts.changed",
+                @"success": @(success),
+                @"message": success ? @"" : (status ? [status description] : @"登录失败")
+            });
+        }];
+    }];
+    self.authSession.prefersEphemeralWebBrowserSession = YES;
+    self.authSession.presentationContextProvider = self;
+    if (![self.authSession start]) {
+        verse_post_event(@{
+            @"action": @"accounts.changed",
+            @"success": @NO,
+            @"message": @"无法打开登录页面"
+        });
+    }
+}
+
+#pragma mark - 联机
+
+- (void)handleLanInfo:(NSMutableDictionary *)info {
+    info[@"multiplayer"] = @([NSUserDefaults.standardUserDefaults boolForKey:@"verse.multiplayerEnabled"]);
+    info[@"result"] = [self localIPv4Addresses];
+}
+
+- (NSArray<NSString *> *)localIPv4Addresses {
+    NSMutableArray<NSString *> *result = [NSMutableArray array];
+    struct ifaddrs *interfaces = NULL;
+    if (getifaddrs(&interfaces) != 0) {
+        return result;
+    }
+    for (struct ifaddrs *addr = interfaces; addr != NULL; addr = addr->ifa_next) {
+        if (addr->ifa_addr == NULL || addr->ifa_addr->sa_family != AF_INET) {
+            continue;
+        }
+        if ((addr->ifa_flags & IFF_LOOPBACK) || !(addr->ifa_flags & IFF_UP)) {
+            continue;
+        }
+        char buffer[INET_ADDRSTRLEN];
+        struct sockaddr_in *sin = (struct sockaddr_in *)addr->ifa_addr;
+        if (inet_ntop(AF_INET, &sin->sin_addr, buffer, sizeof(buffer)) != NULL) {
+            NSString *ip = [NSString stringWithUTF8String:buffer];
+            if (ip.length > 0 && ![result containsObject:ip]) {
+                [result addObject:ip];
+            }
+        }
+    }
+    freeifaddrs(interfaces);
+    return result;
+}
+
+- (void)shareLatestLog {
+    NSString *home = [NSString stringWithUTF8String:getenv("AME_HOME") ?: ""];
+    NSArray *candidates = @[
+        [home stringByAppendingPathComponent:@"latestlog.txt"],
+        [NSString stringWithFormat:@"%s/logs/latest.log", getenv("GAME_DIR") ?: ""]
+    ];
+    NSURL *fileURL = nil;
+    for (NSString *path in candidates) {
+        if (path.length > 0 && [NSFileManager.defaultManager fileExistsAtPath:path]) {
+            fileURL = [NSURL fileURLWithPath:path];
+            break;
+        }
+    }
+    UIActivityViewController *controller = fileURL != nil
+        ? [[UIActivityViewController alloc] initWithActivityItems:@[fileURL] applicationActivities:nil]
+        : [[UIActivityViewController alloc] initWithActivityItems:@[@"暂未找到联机日志"] applicationActivities:nil];
+    UIViewController *presenter = [self presentingController];
+    controller.popoverPresentationController.sourceView = presenter.view;
+    controller.popoverPresentationController.sourceRect = CGRectMake(
+        presenter.view.bounds.size.width / 2, presenter.view.bounds.size.height / 2, 1, 1);
+    [presenter presentViewController:controller animated:YES completion:nil];
+}
+
+#pragma mark - ASWebAuthenticationPresentationContextProviding
+
+- (ASPresentationAnchor)presentationAnchorForWebAuthenticationSession:(ASWebAuthenticationSession *)session {
+    return mainWindow ?: UIApplication.sharedApplication.windows.firstObject;
+}
+
+@end

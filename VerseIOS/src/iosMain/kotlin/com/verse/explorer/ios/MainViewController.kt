@@ -49,6 +49,10 @@ import com.verse.explorer.app.ui.home.HomeVersionUi
 import com.verse.explorer.app.ui.home.LocalHomeHub
 import com.verse.explorer.app.ui.home.VerseKeyValueStore
 import com.verse.explorer.app.ui.home.VerseStorageProvider
+import com.verse.explorer.app.ui.host.VerseAccountsPage
+import com.verse.explorer.app.ui.host.VerseLanPage
+import com.verse.explorer.app.ui.host.VerseSettingsPage
+import com.verse.explorer.app.ui.host.VerseTransferPage
 import com.verse.explorer.app.ui.resources.DownloadPageFrame
 import com.verse.explorer.app.ui.resources.ModListItemUi
 import com.verse.explorer.app.ui.resources.RemoteImageLoader
@@ -120,6 +124,8 @@ private const val CURRENT_VERSION_KEY = "engine.currentVersion"
 fun MainViewController(): UIViewController {
     // 主页布局持久化：iOS 使用 NSUserDefaults，键名与 Android 语义一致
     VerseStorageProvider.store = UserDefaultsKeyValueStore()
+    // 账户 / 设置 / 联机 / 传输的宿主服务（通过通知与 ObjC 桥通信）
+    installIosHostServices()
     // 下载根目录：Documents/VerseExplorerX（iOS 沙盒内可写区域）
     NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, true)
         .firstOrNull()
@@ -243,6 +249,10 @@ private fun VerseIOSRoot() {
                 VerseStorageProvider.store?.putString(CURRENT_VERSION_KEY, id)
             }
             Screen.Console.route -> IosConsolePage()
+            Screen.Accounts.route -> VerseAccountsPage()
+            Screen.Settings.route -> VerseSettingsPage()
+            Screen.Lan.route -> VerseLanPage()
+            Screen.Transfer.route -> VerseTransferPage()
             else -> {
                 // 其余一级页签尚未迁移：先给出明确空态，避免点进来一片空白
                 val label = com.verse.explorer.app.ui.mainNavItems

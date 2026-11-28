@@ -1,0 +1,95 @@
+package com.verse.explorer.app.ui.host
+
+/**
+ * 一级页面所需的平台能力契约。
+ *
+ * 共享 UI 只依赖这里的接口，Android / iOS 壳在启动时注入实现，
+ * 页面本身不接触任何平台 API（与 [com.verse.explorer.app.ui.VersePlatformServices] 同一思路）。
+ */
+
+/** 账户摘要：两端共用展示模型 */
+data class VerseAccountUi(
+    /** 账户文件名 / 唯一键 */
+    val id: String,
+    val username: String,
+    /** microsoft / offline */
+    val type: String,
+    /** 线上账户显示 Xbox 玩家代号，离线账户显示说明文字 */
+    val detail: String = "",
+    val selected: Boolean = false
+)
+
+/** 账户管理：列表 / 新增离线 / 选择 / 删除 / 微软登录 */
+interface VerseAccountService {
+    fun list(): List<VerseAccountUi>
+    fun createOffline(username: String, onResult: (Boolean, String?) -> Unit)
+    fun select(username: String, onResult: (Boolean, String?) -> Unit)
+    fun delete(username: String)
+    fun loginMicrosoft(onResult: (Boolean, String?) -> Unit)
+}
+
+object VerseAccountProvider {
+    var service: VerseAccountService? = null
+}
+
+/** 引擎设置快照（iOS 侧对应 Amethyst 的 launcher_preferences） */
+data class VerseEngineSettings(
+    val memoryMb: Int = 1024,
+    val resolutionPercent: Int = 100,
+    val renderer: String = "auto",
+    val maxFramerate: Boolean = true,
+    val performanceHud: Boolean = false,
+    val debugLogging: Boolean = false,
+    val gestureMouse: Boolean = true,
+    val gyroscope: Boolean = false
+)
+
+interface VerseEngineSettingsService {
+    fun load(): VerseEngineSettings
+    fun save(settings: VerseEngineSettings)
+    fun defaultSettings(): VerseEngineSettings = VerseEngineSettings()
+    fun rendererOptions(): List<Pair<String, String>>
+    /** 已安装的 Java 运行时（版本号 -> 展示名） */
+    fun javaRuntimes(): List<Pair<String, String>> = emptyList()
+    fun memoryRangeMb(): IntRange = 512..4096
+}
+
+object VerseEngineSettingsProvider {
+    var service: VerseEngineSettingsService? = null
+}
+
+/** 联机页平台能力：网络信息 + 多人联机开关 + 日志导出 */
+interface VerseLanService {
+    fun localIps(): List<String>
+    fun isMultiplayerEnabled(): Boolean
+    fun setMultiplayerEnabled(enabled: Boolean)
+    /** 导出/分享联机日志；不支持的平台为空操作 */
+    fun shareLog() = Unit
+}
+
+object VerseLanProvider {
+    var service: VerseLanService? = null
+}
+
+/** 传输页平台能力：选择文件、保存位置、点对点收发 */
+interface VerseTransferService {
+    fun pickAndSend(
+        onName: (String) -> Unit,
+        onCode: (String) -> Unit,
+        onStatus: (String) -> Unit,
+        onProgress: (Float) -> Unit,
+        onDone: () -> Unit,
+        onError: (String) -> Unit
+    )
+
+    fun pickSaveDirectory(onPicked: (String?) -> Unit)
+
+    /** 已选保存位置的展示文案；未选择时为 null */
+    fun saveDirectoryLabel(): String?
+
+    fun receive(code: String, onProgress: (Float) -> Unit, onResult: (Boolean, String) -> Unit)
+}
+
+object VerseTransferProvider {
+    var service: VerseTransferService? = null
+}
