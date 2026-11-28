@@ -45,7 +45,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.util.lerp
 import androidx.core.graphics.withSave
-import com.verse.explorer.app.data.VersePersonalization
+import com.verse.explorer.uikit.VerseAppearanceProvider
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -69,21 +69,16 @@ import kotlin.time.Duration.Companion.milliseconds
 object VerseBackgroundStore {
     /** 自定义背景是否有效（存在有效的图片或视频） */
     var isValid by mutableStateOf(false)
-        internal set
 
     var isVideo by mutableStateOf(false)
-        internal set
 
     var isImage by mutableStateOf(false)
-        internal set
 
     /** 背景变更代次，用于触发视频/图片重新加载 */
     var refreshTrigger by mutableStateOf(false)
-        internal set
 
     /** 背景容器在屏幕坐标系中的区域，由背景捕获节点在布局时记录；毛玻璃切片据此对齐采样 */
     var backgroundBounds by mutableStateOf(Rect.Zero)
-        internal set
 
     private val engine = BackgroundGlassBlur()
 
@@ -132,15 +127,15 @@ object VerseBackgroundStore {
  * @param enabled 是否应用毛玻璃效果
  */
 @Composable
-fun Modifier.backgroundGlass(
+actual fun Modifier.backgroundGlass(
     blur: Int,
     color: Color,
-    enabled: Boolean = true,
+    enabled: Boolean,
 ): Modifier {
-    if (VersePersonalization.backgroundBlurType == "background") return this
+    if (VerseAppearanceProvider.current.backgroundBlurType == "background") return this
     if (!enabled) return this
     if (!VerseBackgroundStore.isValid) return this
-    if (blur <= 0 || VersePersonalization.backgroundOpacity >= 100) return this
+    if (blur <= 0 || VerseAppearanceProvider.current.backgroundOpacity >= 100) return this
     return this then GlassElement(blur, color, VerseBackgroundStore)
 }
 
@@ -150,7 +145,7 @@ fun Modifier.backgroundGlass(
  * @param blurRadiusPx 前景模式 GPU 预模糊半径（像素，仅 Android 12+ 生效）
  * @param whiteOverlayAlpha 白色提亮层透明度（0 表示不绘制）
  */
-internal fun Modifier.backgroundCapture(
+fun Modifier.backgroundCapture(
     store: VerseBackgroundStore,
     recordContent: Boolean,
     blurRadiusPx: Float,
@@ -158,7 +153,7 @@ internal fun Modifier.backgroundCapture(
 ): Modifier = this then BackgroundCaptureElement(store, recordContent, blurRadiusPx, whiteOverlayAlpha)
 
 /** 白色提亮层透明度：模糊越强背景越亮，Softlight 混合缓解暗背景下的可读性问题 */
-internal fun whiteOverlayAlpha(blur: Int): Float {
+fun whiteOverlayAlpha(blur: Int): Float {
     val t = (blur / 80f).coerceIn(0f, 1f)
     return lerp(start = 0f, stop = 0.25f, fraction = sqrt(t))
 }
@@ -218,7 +213,7 @@ private class GlassNode(
     }
 
     private fun DrawScope.drawGlass() {
-        if (blur <= 0 || VersePersonalization.backgroundOpacity >= 100) return
+        if (blur <= 0 || VerseAppearanceProvider.current.backgroundOpacity >= 100) return
         val bounds = store.backgroundBounds
         if (bounds.isEmpty || !hasOrigin) return
 
@@ -378,8 +373,8 @@ private class BackgroundCaptureNode(
                 val density = currentValueOf(LocalDensity).density
                 androidx.compose.runtime.snapshotFlow {
                     store.isValid && store.captureLayer != null &&
-                        VersePersonalization.backgroundBlur > 0 &&
-                        VersePersonalization.backgroundOpacity < 100
+                        VerseAppearanceProvider.current.backgroundBlur > 0 &&
+                        VerseAppearanceProvider.current.backgroundOpacity < 100
                 }.collectLatest { active ->
                     if (!active) return@collectLatest
                     while (currentCoroutineContext().isActive) {
@@ -548,7 +543,7 @@ class BackgroundGlassBlur {
     }
 
     private fun frameRadius(density: Float, scale: Float): Float =
-        (VersePersonalization.backgroundBlur * density * scale)
+        (VerseAppearanceProvider.current.backgroundBlur * density * scale)
             .coerceIn(0.5f, 25f)
 
     private fun downscaleFactor(radiusPx: Float, maxDim: Float): Float {

@@ -1,4 +1,4 @@
-package com.verse.explorer.app.ui.components
+﻿package com.verse.explorer.app.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Box
@@ -8,10 +8,10 @@ import androidx.compose.material3.contentColorFor
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.verse.explorer.app.data.VersePersonalization
 import com.verse.explorer.app.ui.backgroundGlass
 import com.verse.explorer.app.ui.influencedByBackgroundColor
 import com.verse.explorer.app.ui.theme.VerseColors
+import com.verse.explorer.uikit.VerseAppearanceProvider
 
 @Composable
 fun GlassCard(
@@ -30,7 +30,7 @@ fun GlassCard(
         border = BorderStroke(1.dp, VerseColors.PcBorder),
         contentColor = contentColorFor(containerColor),
         content = {
-            Box(modifier = Modifier.backgroundGlass(VersePersonalization.backgroundBlur, containerColor)) {
+            Box(modifier = Modifier.backgroundGlass(VerseAppearanceProvider.current.backgroundBlur, containerColor)) {
                 content()
             }
         }

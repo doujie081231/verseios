@@ -1,4 +1,4 @@
-package com.verse.explorer.app.ui.components
+﻿package com.verse.explorer.app.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -71,21 +71,17 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
-import coil.compose.rememberAsyncImagePainter
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.verse.explorer.app.R
-import com.verse.explorer.app.data.VersePersonalization
-import com.verse.explorer.app.launch.LaunchPhase
-import com.verse.explorer.app.launch.LaunchState
 import com.verse.explorer.app.ui.backgroundGlass
 import com.verse.explorer.app.ui.influencedByBackgroundColor
 import com.verse.explorer.app.ui.theme.ActionMenuSide
 import com.verse.explorer.app.ui.TopNavMetrics
 import com.verse.explorer.app.ui.theme.VerseColors
+import com.verse.explorer.uikit.VerseAppearanceProvider
 
 /**
  * 顶部导航避让：导航条常驻右上角，页面本身铺满，只让标题行右对齐的操作按钮（刷新等）
@@ -148,7 +144,7 @@ fun PcCard(
     ) {
         Column(
             modifier = Modifier
-                .backgroundGlass(VersePersonalization.backgroundBlur, containerColor)
+                .backgroundGlass(VerseAppearanceProvider.current.backgroundBlur, containerColor)
                 .padding(20.dp)
         ) {
             if (title != null) {

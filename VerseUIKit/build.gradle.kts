@@ -17,6 +17,9 @@ kotlin {
     iosSimulatorArm64()
 
     sourceSets {
+        androidMain.dependencies {
+            implementation("androidx.core:core-ktx:1.15.0")
+        }
         commonMain.dependencies {
             implementation(compose.runtime)
             implementation(compose.foundation)

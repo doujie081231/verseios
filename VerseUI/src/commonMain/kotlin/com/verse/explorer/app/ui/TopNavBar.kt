@@ -1,4 +1,4 @@
-package com.verse.explorer.app.ui
+﻿package com.verse.explorer.app.ui
 
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
@@ -40,7 +40,7 @@ import com.verse.explorer.app.ui.theme.VerseColors
  * - 固定停靠右上角，不做拖动：位置可预期，页面标题行按实测宽度让位即可。
  */
 @Composable
-internal fun TopNavBar(
+fun TopNavBar(
     items: List<NavItem>,
     currentRoute: String?,
     onSelect: (Screen) -> Unit,
@@ -95,10 +95,6 @@ internal fun TopNavBar(
 }
 
 /** 导航条实测宽度，供页面标题行做右侧让位（选中项展开文字后会变宽） */
-internal object TopNavMetrics {
-    var reservedWidth by mutableStateOf(236.dp)
-}
-
 /**
  * 导航条占用的宽度（含 4dp 内边距与 10dp 右边距的粗略值）。
  *

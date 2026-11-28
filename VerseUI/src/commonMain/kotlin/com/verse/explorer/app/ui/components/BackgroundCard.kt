@@ -1,4 +1,4 @@
-package com.verse.explorer.app.ui.components
+﻿package com.verse.explorer.app.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Column
@@ -15,12 +15,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.UiComposable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import com.verse.explorer.app.data.VersePersonalization
 import com.verse.explorer.app.ui.backgroundGlass
 import com.verse.explorer.app.ui.influencedByBackgroundColor
 import com.verse.explorer.app.ui.theme.cardColor
 import com.verse.explorer.app.ui.theme.cardTitleColor
 import com.verse.explorer.app.ui.theme.onCardColor
+import com.verse.explorer.uikit.VerseAppearanceProvider
 
 /**
  * 背景卡片组件。
@@ -38,7 +38,7 @@ fun BackgroundCard(
         contentColor = onCardColor()
     ),
     elevation: CardElevation = CardDefaults.cardElevation(),
-    blur: Int = VersePersonalization.backgroundBlur,
+    blur: Int = VerseAppearanceProvider.current.backgroundBlur,
     border: BorderStroke? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
@@ -70,7 +70,7 @@ fun BackgroundCard(
         disabledContainerColor = cardColor(influencedByBackground)
     ),
     elevation: CardElevation = CardDefaults.cardElevation(),
-    blur: Int = VersePersonalization.backgroundBlur,
+    blur: Int = VerseAppearanceProvider.current.backgroundBlur,
     border: BorderStroke? = null,
     onClick: () -> Unit,
     enabled: Boolean = true,
@@ -106,7 +106,7 @@ fun CardTitleLayout(
         enabled = influencedByBackground
     ),
     contentColor: Color = onCardColor(),
-    blur: Int = VersePersonalization.backgroundBlur,
+    blur: Int = VerseAppearanceProvider.current.backgroundBlur,
     content: @Composable @UiComposable ColumnScope.() -> Unit
 ) {
     Column(

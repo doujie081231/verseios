@@ -1,4 +1,4 @@
-package com.verse.explorer.app.ui.components
+﻿package com.verse.explorer.app.ui.components
 
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -31,10 +31,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
-import com.verse.explorer.app.data.VersePersonalization
 import com.verse.explorer.app.ui.backgroundGlass
 import com.verse.explorer.app.ui.theme.itemColor
 import com.verse.explorer.app.ui.theme.onItemColor
+import com.verse.explorer.uikit.VerseAppearanceProvider
 
 /**
  * 通用布局组件。
@@ -54,7 +54,7 @@ fun ScalingLabel(
     shape: Shape = MaterialTheme.shapes.extraLarge,
     color: Color = itemColor(influencedByBackground),
     contentColor: Color = onItemColor(),
-    blur: Int = VersePersonalization.backgroundBlur,
+    blur: Int = VerseAppearanceProvider.current.backgroundBlur,
 ) {
     Surface(
         modifier = modifier,

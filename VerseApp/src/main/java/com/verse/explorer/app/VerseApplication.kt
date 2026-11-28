@@ -89,6 +89,15 @@ class VerseApplication : Application(), ImageLoaderFactory {
             override val paletteStyle: String get() = VersePersonalization.paletteStyle
             override val backgroundOpacity: Int get() = VersePersonalization.backgroundOpacity
             override val backgroundValid: Boolean get() = VersePersonalization.backgroundValid
+            override val backgroundBlur: Int get() = VersePersonalization.backgroundBlur
+            override val backgroundBlurType: String get() = VersePersonalization.backgroundBlurType
+            override val progressStyle: String get() = VersePersonalization.progressStyle
+            override fun applyProgressStyle(style: String) = VersePersonalization.applyProgressStyle(style)
+            override val pageAnimStyle: String get() = VersePersonalization.pageAnimStyle
+            override val pageAnimSpeed: Float get() = VersePersonalization.pageAnimSpeed
+            override val sidebarGlass: Boolean get() = VersePersonalization.sidebarGlass
+            override val sidebarLabels: Boolean get() = VersePersonalization.sidebarLabels
+            override val loaderStyle: String get() = VersePersonalization.loaderStyle
         }
         // 跟踪前台 Activity（下载中心通知权限请求等一次性 UI 操作使用）
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {

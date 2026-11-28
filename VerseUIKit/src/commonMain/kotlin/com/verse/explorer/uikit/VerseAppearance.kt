@@ -25,6 +25,33 @@ interface VerseAppearance {
 
     /** 背景内容是否有效（决定容器色是否跟随背景做半透明） */
     val backgroundValid: Boolean
+
+    /** 背景模糊半径（0 表示不模糊） */
+    val backgroundBlur: Int
+
+    /** 背景模糊类型：background（整层模糊）/ foreground（容器毛玻璃） */
+    val backgroundBlurType: String
+
+    /** 下载进度条动画风格（linear/rose/...） */
+    val progressStyle: String
+
+    /** 切换下载进度条风格并持久化 */
+    fun applyProgressStyle(style: String)
+
+    /** 页面切换动效风格（material/...） */
+    val pageAnimStyle: String
+
+    /** 页面切换动效速度倍率 */
+    val pageAnimSpeed: Float
+
+    /** 侧边栏是否使用液态玻璃材质 */
+    val sidebarGlass: Boolean
+
+    /** 侧边栏是否显示文字标签 */
+    val sidebarLabels: Boolean
+
+    /** 启动加载动画风格 */
+    val loaderStyle: String
 }
 
 /**
@@ -43,4 +70,13 @@ private object DefaultVerseAppearance : VerseAppearance {
     override val paletteStyle: String = "TonalSpot"
     override val backgroundOpacity: Int = 95
     override val backgroundValid: Boolean = false
+    override val backgroundBlur: Int = 0
+    override val backgroundBlurType: String = "background"
+    override val progressStyle: String = "linear"
+    override fun applyProgressStyle(style: String) = Unit
+    override val pageAnimStyle: String = "material"
+    override val pageAnimSpeed: Float = 1f
+    override val sidebarGlass: Boolean = false
+    override val sidebarLabels: Boolean = true
+    override val loaderStyle: String = "rose"
 }

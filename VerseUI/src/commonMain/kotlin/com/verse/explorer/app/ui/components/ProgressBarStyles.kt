@@ -1,4 +1,4 @@
-package com.verse.explorer.app.ui.components
+﻿package com.verse.explorer.app.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
@@ -45,10 +45,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.verse.explorer.app.data.VersePersonalization
 import com.verse.explorer.app.ui.theme.VerseColors
 import kotlin.math.PI
 import kotlin.math.sin
+import com.verse.explorer.uikit.VerseAppearanceProvider
 
 /** 可选的下载进度条动画样式（key 与 SettingsRepository 持久化的字符串一致） */
 val ProgressStyleOptions: List<Pair<String, String>> = listOf(
@@ -64,7 +64,7 @@ val ProgressStyleOptions: List<Pair<String, String>> = listOf(
  * 下载进度条（统一入口）。
  *
  * progress 为 0f..1f 的确定进度；传 null 表示总量未知，走不确定进度的滑动块。
- * 具体画法由个性化设置 [VersePersonalization.progressStyle] 决定，
+ * 具体画法由个性化设置 [VerseAppearanceProvider.current.progressStyle] 决定，
  * 项目里所有下载/安装进度都走这里，改设置即全局生效。
  */
 @Composable
@@ -76,7 +76,7 @@ fun VerseProgressBar(
     trackColor: Color = VerseColors.PcBgActive
 ) {
     ProgressBarStyled(
-        style = VersePersonalization.progressStyle,
+        style = VerseAppearanceProvider.current.progressStyle,
         progress = progress,
         modifier = modifier,
         height = height,
@@ -291,7 +291,7 @@ fun ProgressBarPreview(
 @Composable
 fun ProgressStylePicker(modifier: Modifier = Modifier) {
     var expanded by remember { mutableStateOf(false) }
-    val current = VersePersonalization.progressStyle
+    val current = VerseAppearanceProvider.current.progressStyle
     val currentLabel = ProgressStyleOptions.firstOrNull { it.first == current }?.second ?: "经典线性"
 
     Column(modifier = modifier.fillMaxWidth()) {
@@ -341,7 +341,7 @@ fun ProgressStylePicker(modifier: Modifier = Modifier) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { VersePersonalization.applyProgressStyle(key) }
+                            .clickable { VerseAppearanceProvider.current.applyProgressStyle(key) }
                             .padding(start = 10.dp, top = 6.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
