@@ -104,6 +104,8 @@ private fun VerseIOSRoot() {
     var engineState by remember { mutableStateOf("") }
     var engineMessage by remember { mutableStateOf<String?>(null) }
     var engineProgress by remember { mutableStateOf(0f) }
+    // 安装完成计数：用于刷新「已安装」页签与主页启动卡
+    var installTick by remember { mutableStateOf(0) }
     // 启动即预热版本清单：首次进入资源中心直接命中缓存，避免冷启动请求失败
     LaunchedEffect(Unit) {
         runCatching { VersionManifestRepository.fetch() }
@@ -122,6 +124,7 @@ private fun VerseIOSRoot() {
                 engineLaunching = false
             } else if (state == "installed") {
                 engineLaunching = false
+                installTick++
                 (info["versionId"] as? String)?.takeIf { it.isNotBlank() }?.let { installedVersion = it }
             } else if (state == "preparing" || state == "downloading" ||
                 state == "launching" || state == "waiting_jit"
@@ -157,7 +160,7 @@ private fun VerseIOSRoot() {
             Screen.Home.route -> CompositionLocalProvider(LocalHomeHub provides hub) {
                 HomePageContent(gridState = gridState)
             }
-            Screen.Resources.route -> IosResourceCenter()
+            Screen.Resources.route -> IosResourceCenter(installTick)
             else -> {
                 // 其余一级页签尚未迁移：先给出明确空态，避免点进来一片空白
                 val label = com.verse.explorer.app.ui.mainNavItems
@@ -184,10 +187,10 @@ private fun VerseIOSRoot() {
 
 /** 资源中心：左侧分类共享，右侧在数据层接入前展示对应分类的空态骨架 */
 @Composable
-private fun IosResourceCenter() {
+private fun IosResourceCenter(installTick: Int) {
     ResourceCenterScreen { index, entry ->
         when (index) {
-            0 -> IosDownloadPage()
+            0 -> IosDownloadPage(installTick)
             1 -> IosSearchCategory(
                 projectType = "modpack",
                 placeholder = "搜索整合包...",
@@ -495,12 +498,13 @@ private fun ModSummary.toUiItem(): ModListItemUi {
 }
 
 @Composable
-private fun IosDownloadPage() {
+private fun IosDownloadPage(installTick: Int) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var manifest by remember { mutableStateOf<VersionManifest?>(null) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var reloadKey by remember { mutableIntStateOf(0) }
+    var localTick by remember { mutableIntStateOf(0) }
     var selectedVersion by remember { mutableStateOf<VersionListItemUi?>(null) }
 
     LaunchedEffect(reloadKey) {
@@ -520,7 +524,24 @@ private fun IosDownloadPage() {
     val categorized = remember(manifest) {
         manifest?.let { VersionManifestRepository.categorize(it) }
     }
-    val items = remember(categorized, tab) { categorized.toItems(tab) }
+    // 已安装页签：直接读实例目录，不依赖在线清单
+    val installedItems = remember(installTick, localTick, tab) {
+        VerseEngineBridge.installedVersions().map { id ->
+            VersionListItemUi(
+                id = id,
+                displayName = id,
+                kind = HomeVersionKind.RELEASE,
+                badgeLabel = "已安装",
+                meta = "",
+                installed = true,
+                rust = false,
+                manifestUrl = ""
+            )
+        }
+    }
+    val items = remember(categorized, tab, installedItems) {
+        if (tab == 4) installedItems else categorized.toItems(tab)
+    }
 
     val current = selectedVersion
     if (current != null) {
@@ -550,7 +571,10 @@ private fun IosDownloadPage() {
                 onItemClick = {
                     if (it.manifestUrl.isNotBlank()) selectedVersion = it
                 },
-                onDelete = {},
+                onDelete = { item ->
+                    VerseEngineBridge.deleteVersion(item.id)
+                    localTick++
+                },
                 emptyText = if (tab == 4) "暂无已安装版本" else "暂无可下载版本"
             )
         }
@@ -672,14 +696,23 @@ object VerseEngineBridge {
     private const val INSTALL_NOTIFICATION = "VerseEngineInstall"
 
     /** 读取已安装版本（Amethyst 实例目录下的 versions/<id>/<id>.json） */
-    fun firstInstalledVersion(): String? {
-        val gameDir = getenv("GAME_DIR")?.toKString() ?: return null
+    fun firstInstalledVersion(): String? = installedVersions().maxOrNull()
+
+    /** 已安装版本列表（升序） */
+    fun installedVersions(): List<String> {
+        val gameDir = getenv("GAME_DIR")?.toKString() ?: return emptyList()
         val fileManager = NSFileManager.defaultManager
         val versionsDir = "$gameDir/versions"
-        val names = fileManager.contentsOfDirectoryAtPath(versionsDir, null) as? List<*> ?: return null
+        val names = fileManager.contentsOfDirectoryAtPath(versionsDir, null) as? List<*> ?: return emptyList()
         return names.filterIsInstance<String>()
             .filter { fileManager.fileExistsAtPath("$versionsDir/$it/$it.json") }
-            .maxOrNull()
+            .sorted()
+    }
+
+    /** 删除已安装版本目录（保留公共库与资源文件） */
+    fun deleteVersion(versionId: String) {
+        val gameDir = getenv("GAME_DIR")?.toKString() ?: return
+        NSFileManager.defaultManager.removeItemAtPath("$gameDir/versions/$versionId", null)
     }
 
     /** 请求原生层安装并启动指定版本 */
