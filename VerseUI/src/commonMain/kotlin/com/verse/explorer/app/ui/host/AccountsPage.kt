@@ -56,6 +56,12 @@ fun VerseAccountsPage() {
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var pendingDelete by remember { mutableStateOf<VerseAccountUi?>(null) }
+    var showSkins by remember { mutableStateOf(false) }
+
+    if (showSkins) {
+        VerseSkinPage(onBack = { showSkins = false })
+        return
+    }
 
     fun refresh() {
         accounts = runCatching { service?.list() ?: emptyList() }.getOrDefault(emptyList())
@@ -161,6 +167,13 @@ fun VerseAccountsPage() {
                 icon = Icons.Filled.Person
             )
         }
+        Spacer(Modifier.height(10.dp))
+        PcButton(
+            text = "皮肤库 / 更换皮肤",
+            onClick = { showSkins = true },
+            modifier = Modifier.fillMaxWidth(),
+            variant = PcButtonVariant.OUTLINE
+        )
     }
 
     if (showAdd) {

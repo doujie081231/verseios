@@ -5,7 +5,10 @@ import com.verse.explorer.app.ui.host.VerseAccountUi
 import com.verse.explorer.app.ui.host.VerseEngineSettings
 import com.verse.explorer.app.ui.host.VerseEngineSettingsService
 import com.verse.explorer.app.ui.host.VerseLanService
+import com.verse.explorer.app.ui.host.VerseSkinProvider
+import com.verse.explorer.app.ui.host.VerseSkinService
 import com.verse.explorer.app.ui.host.VerseTransferService
+import com.verse.explorer.app.ui.openExternalUrl
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSNumber
 import platform.Foundation.NSOperationQueue
@@ -316,4 +319,28 @@ internal fun installIosHostServices() {
     com.verse.explorer.app.ui.host.VerseEngineSettingsProvider.service = IosEngineSettingsService()
     com.verse.explorer.app.ui.host.VerseLanProvider.service = IosLanService()
     com.verse.explorer.app.ui.host.VerseTransferProvider.service = IosTransferService()
+    VerseSkinProvider.service = IosSkinService()
+}
+
+internal class IosSkinService : VerseSkinService {
+    override fun selectedAccountUuid(): String? {
+        hostRequest("skin.info")
+        return defaults.stringForKey("verse.skin.uuid")?.ifBlank { null }
+    }
+
+    override fun canChangeSkin(): Boolean {
+        hostRequest("skin.info")
+        return defaults.boolForKey("verse.skin.online")
+    }
+
+    override fun pickAndUploadSkin(onResult: (Boolean, String) -> Unit) {
+        HostEvents.once("skin.result") { info ->
+            onResult(info.flag("success", false), info.text("message"))
+        }
+        hostRequest("skin.upload")
+    }
+
+    override fun openSkinLibrary() {
+        openExternalUrl("https://littleskin.cn/")
+    }
 }
