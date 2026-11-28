@@ -134,6 +134,17 @@ static NSString *verseRendererForVersion(NSString *versionId) {
         setPrefObject(@"java.java_homes", javaHomes);
     }
 
+    // 默认内存：Amethyst 在无 memorystatus 权限时按 25% 物理内存分配（3GB 设备约 768MB），
+    // 现代版本容易 OOM。这里改为 35%、限制在 768–1536MB，只改一次，之后用户可覆盖。
+    if (getPrefBool(@"java.auto_ram")) {
+        NSInteger physicalMB = (NSInteger)(NSProcessInfo.processInfo.physicalMemory / (1024 * 1024));
+        NSInteger target = (NSInteger)(physicalMB * 0.35);
+        target = MAX(768, MIN(1536, target));
+        setPrefBool(@"java.auto_ram", NO);
+        setPrefInt(@"java.allocated_memory", target);
+        NSLog(@"[VerseEngine] RAM allocation %ld MB (physical %ld MB)", (long)target, (long)physicalMB);
+    }
+
     [self updateProfileForVersion:versionId];
 
     if (remoteVersionList.count > 2) {
