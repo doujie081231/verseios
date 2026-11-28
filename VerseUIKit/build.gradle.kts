@@ -12,6 +12,10 @@ kotlin {
         }
     }
 
+    // iOS 端目标：真机 arm64 + Apple Silicon 模拟器（Windows 上仅配置、不参与构建）
+    iosArm64()
+    iosSimulatorArm64()
+
     sourceSets {
         commonMain.dependencies {
             implementation(compose.runtime)
