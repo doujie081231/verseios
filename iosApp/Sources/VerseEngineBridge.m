@@ -25,6 +25,8 @@ static NSString *const kVerseEngineStateNotification = @"VerseEngineState";
 @property(nonatomic, copy) NSString *pendingVersionId;
 /// YES：下载完成后直接启动游戏；NO：只安装，安装完成后通知 Compose 更新当前版本
 @property(nonatomic) BOOL launchAfterInstall;
+/// 是否正在 KVO 观察进度，避免重复移除导致崩溃
+@property(nonatomic) BOOL observingProgress;
 
 + (instancetype)sharedBridge;
 
@@ -159,6 +161,10 @@ static NSString *const kVerseEngineStateNotification = @"VerseEngineState";
     self.task = [MinecraftResourceDownloadTask new];
     __weak typeof(self) weakSelf = self;
     self.task.handleError = ^{
+        if (weakSelf.observingProgress) {
+            [weakSelf.task.progress removeObserver:weakSelf forKeyPath:@"fractionCompleted"];
+            weakSelf.observingProgress = NO;
+        }
         [weakSelf postState:@"error" message:nil progress:0];
         weakSelf.task = nil;
     };
@@ -170,6 +176,7 @@ static NSString *const kVerseEngineStateNotification = @"VerseEngineState";
                 [weakSelf postState:@"error" message:@"下载任务未启动" progress:0];
                 return;
             }
+            weakSelf.observingProgress = YES;
             [weakSelf.task.progress addObserver:weakSelf
                                      forKeyPath:@"fractionCompleted"
                                         options:NSKeyValueObservingOptionInitial
@@ -183,12 +190,14 @@ static NSString *const kVerseEngineStateNotification = @"VerseEngineState";
                       ofObject:(id)object
                         change:(NSDictionary<NSKeyValueChangeKey, id> *)change
                        context:(void *)context {
-    if (![keyPath isEqualToString:@"fractionCompleted"] || object != self.task.progress) {
+    if (![keyPath isEqualToString:@"fractionCompleted"] || !self.observingProgress ||
+        object != self.task.progress) {
         [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
         return;
     }
 
-    NSProgress *progress = self.task.progress;
+    MinecraftResourceDownloadTask *task = self.task;
+    NSProgress *progress = task.progress;
     [self postState:@"downloading" message:progress.localizedAdditionalDescription progress:progress.fractionCompleted];
 
     if (!progress.finished) {
@@ -196,26 +205,30 @@ static NSString *const kVerseEngineStateNotification = @"VerseEngineState";
     }
 
     [progress removeObserver:self forKeyPath:@"fractionCompleted"];
-    NSDictionary *metadata = self.task.metadata;
+    self.observingProgress = NO;
+    NSDictionary *metadata = task.metadata;
     NSString *versionId = self.pendingVersionId;
     BOOL shouldLaunch = self.launchAfterInstall;
+    // 先置空，KVO 回调可能来自后台线程且可能重复触发，保证收尾只执行一次
     self.task = nil;
 
-    if (metadata == nil) {
-        [self postState:@"error" message:@"安装完成后未取到版本元数据" progress:0];
-        return;
-    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (metadata == nil) {
+            [self postState:@"error" message:@"安装完成后未取到版本元数据" progress:0];
+            return;
+        }
 
-    if (!shouldLaunch) {
-        [self postState:@"installed"
-                message:@"安装完成"
-               progress:1
-                  extra:@{@"versionId": versionId ?: @""}];
-        return;
-    }
+        if (!shouldLaunch) {
+            [self postState:@"installed"
+                    message:@"安装完成"
+                   progress:1
+                      extra:@{@"versionId": versionId ?: @""}];
+            return;
+        }
 
-    [self postState:@"launching" message:@"正在启动游戏" progress:1];
-    [self launchWithMetadata:metadata];
+        [self postState:@"launching" message:@"正在启动游戏" progress:1];
+        [self launchWithMetadata:metadata];
+    });
 }
 
 - (void)launchWithMetadata:(NSDictionary *)metadata {
