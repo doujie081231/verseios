@@ -205,7 +205,7 @@ object GridEngine {
             }
             if (overflow) return null
             // 整链同步前进一格
-            moved.replaceAll { _, member -> member.shift(direction) }
+            moved.keys.toList().forEach { id -> moved[id] = moved.getValue(id).shift(direction) }
         }
         return moved
     }
