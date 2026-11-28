@@ -20,9 +20,12 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -49,6 +52,9 @@ import com.verse.explorer.app.ui.components.effects.verseItemAppear
 import com.verse.explorer.app.ui.components.navButtonAvoid
 import com.verse.explorer.app.ui.theme.VerseColors
 
+/** 文件版本的下载状态 */
+enum class ResourceVersionDownloadState { IDLE, DOWNLOADING, DONE, FAILED }
+
 /** 详情页里的单个文件版本 */
 data class ResourceVersionUi(
     val id: String,
@@ -57,7 +63,11 @@ data class ResourceVersionUi(
     val gameVersions: List<String>,
     val loaders: List<String>,
     val datePublished: String,
-    val sizeText: String
+    val sizeText: String,
+    val fileUrl: String = "",
+    val fileName: String = "",
+    val downloadState: ResourceVersionDownloadState = ResourceVersionDownloadState.IDLE,
+    val progress: Float = 0f
 )
 
 /** 项目详情展示模型 */
@@ -83,7 +93,8 @@ fun ResourceDetailPage(
     error: String?,
     onBack: () -> Unit,
     onRetry: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onDownload: (ResourceVersionUi) -> Unit = {}
 ) {
     Column(modifier = modifier.fillMaxSize()) {
         Row(
@@ -140,14 +151,14 @@ fun ResourceDetailPage(
                 }
             }
             detail != null -> {
-                DetailContent(detail)
+                DetailContent(detail, onDownload)
             }
         }
     }
 }
 
 @Composable
-private fun DetailContent(detail: ResourceDetailUi) {
+private fun DetailContent(detail: ResourceDetailUi, onDownload: (ResourceVersionUi) -> Unit) {
     var icon by remember(detail.iconUrl) { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(detail.iconUrl) {
         val url = detail.iconUrl
@@ -264,14 +275,14 @@ private fun DetailContent(detail: ResourceDetailUi) {
 
         itemsIndexed(detail.versions, key = { _, it -> it.id }) { index, version ->
             Box(modifier = Modifier.verseItemAppear(index)) {
-                VersionCard(version)
+                VersionCard(version, onDownload)
             }
         }
     }
 }
 
 @Composable
-private fun VersionCard(version: ResourceVersionUi) {
+private fun VersionCard(version: ResourceVersionUi, onDownload: (ResourceVersionUi) -> Unit) {
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -321,7 +332,57 @@ private fun VersionCard(version: ResourceVersionUi) {
                     style = MaterialTheme.typography.labelSmall,
                     color = VerseColors.PcTextMuted,
                     fontSize = 10.sp,
-                    maxLines = 1
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f)
+                )
+                VersionDownloadControl(version, onDownload)
+            }
+        }
+    }
+}
+
+/** 版本行尾部的下载状态：未下载显示按钮，下载中显示进度，完成显示勾选 */
+@Composable
+private fun VersionDownloadControl(
+    version: ResourceVersionUi,
+    onDownload: (ResourceVersionUi) -> Unit
+) {
+    when (version.downloadState) {
+        ResourceVersionDownloadState.DOWNLOADING -> {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(
+                    progress = { version.progress.coerceIn(0f, 1f) },
+                    modifier = Modifier.size(13.dp),
+                    strokeWidth = 2.dp,
+                    color = VerseColors.PcAccent
+                )
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    text = "${(version.progress.coerceIn(0f, 1f) * 100).toInt()}%",
+                    color = VerseColors.PcTextMuted,
+                    fontSize = 10.sp
+                )
+            }
+        }
+        ResourceVersionDownloadState.DONE -> {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Check, null, Modifier.size(13.dp), VerseColors.PcGreen)
+                Spacer(Modifier.width(4.dp))
+                Text("已下载", color = VerseColors.PcGreen, fontSize = 10.sp)
+            }
+        }
+        ResourceVersionDownloadState.IDLE,
+        ResourceVersionDownloadState.FAILED -> {
+            IconButton(
+                onClick = { onDownload(version) },
+                modifier = Modifier.size(28.dp)
+            ) {
+                Icon(
+                    Icons.Outlined.Download,
+                    contentDescription = "下载",
+                    tint = if (version.downloadState == ResourceVersionDownloadState.FAILED)
+                        VerseColors.PcOrange else VerseColors.PcTextSecondary,
+                    modifier = Modifier.size(16.dp)
                 )
             }
         }

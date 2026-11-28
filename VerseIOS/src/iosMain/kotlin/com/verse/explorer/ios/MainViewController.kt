@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -29,6 +30,7 @@ import com.verse.explorer.app.ui.resources.ResourceCenterScreen
 import com.verse.explorer.app.ui.resources.ResourceDetailPage
 import com.verse.explorer.app.ui.resources.ResourceDetailUi
 import com.verse.explorer.app.ui.resources.ResourceSearchPage
+import com.verse.explorer.app.ui.resources.ResourceVersionDownloadState
 import com.verse.explorer.app.ui.resources.ResourceVersionUi
 import com.verse.explorer.app.ui.resources.VersionListItemUi
 import com.verse.explorer.app.ui.resources.VersionsList
@@ -41,6 +43,9 @@ import com.verse.explorer.app.ui.resources.resourceGameVersionOptions
 import com.verse.explorer.app.ui.resources.resourceResolutionOptions
 import com.verse.explorer.shared.resource.ModSummary
 import com.verse.explorer.shared.resource.ModrinthRepository
+import com.verse.explorer.shared.download.DownloadLocation
+import com.verse.explorer.shared.download.ResourceDownloader
+import com.verse.explorer.shared.download.fileSizeOrZero
 import com.verse.explorer.shared.version.CategorizedVersions
 import com.verse.explorer.shared.version.RemoteVersion
 import com.verse.explorer.shared.version.VersionManifest
@@ -51,12 +56,19 @@ import kotlinx.coroutines.coroutineScope
 import com.verse.explorer.app.ui.theme.VerseColors
 import com.verse.explorer.app.ui.theme.VerseExplorerTheme
 import com.verse.explorer.cardgrid.state.rememberCardGridState
+import platform.Foundation.NSDocumentDirectory
+import platform.Foundation.NSSearchPathForDirectoriesInDomains
 import platform.Foundation.NSUserDefaults
+import platform.Foundation.NSUserDomainMask
 import platform.UIKit.UIViewController
 
 fun MainViewController(): UIViewController {
     // 主页布局持久化：iOS 使用 NSUserDefaults，键名与 Android 语义一致
     VerseStorageProvider.store = UserDefaultsKeyValueStore()
+    // 下载根目录：Documents/VerseExplorerX（iOS 沙盒内可写区域）
+    NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, true)
+        .firstOrNull()
+        ?.let { DownloadLocation.root = "$it/VerseExplorerX" }
     // 远程图片：模组图标等由共享 Ktor 拉取字节，平台解码器转位图
     RemoteImageLoader.load = { url ->
         ModrinthRepository.fetchBytes(url)?.let { decodeImageBitmap(it) }
@@ -285,6 +297,11 @@ private fun IosResourceDetail(summary: ModListItemUi, onBack: () -> Unit) {
     var loading by remember(summary.id) { mutableStateOf(true) }
     var error by remember(summary.id) { mutableStateOf<String?>(null) }
     var reloadKey by remember { mutableIntStateOf(0) }
+    // 下载状态：版本 id -> (状态, 进度)
+    var downloadStates by remember(summary.id) {
+        mutableStateOf<Map<String, Pair<ResourceVersionDownloadState, Float>>>(emptyMap())
+    }
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(summary.id, reloadKey) {
         loading = true
@@ -304,6 +321,7 @@ private fun IosResourceDetail(summary: ModListItemUi, onBack: () -> Unit) {
                     loaders = project.loaders,
                     gameVersions = project.gameVersions,
                     versions = versions.map { version ->
+                        val target = downloadPath(summary.id, version.fileName.ifBlank { version.id })
                         ResourceVersionUi(
                             id = version.id,
                             versionNumber = version.versionNumber.ifBlank { version.name },
@@ -311,7 +329,14 @@ private fun IosResourceDetail(summary: ModListItemUi, onBack: () -> Unit) {
                             gameVersions = version.gameVersions,
                             loaders = version.loaders,
                             datePublished = version.datePublished,
-                            sizeText = formatFileSize(version.fileSize)
+                            sizeText = formatFileSize(version.fileSize),
+                            fileUrl = version.fileUrl,
+                            fileName = version.fileName,
+                            downloadState = if (fileSizeOrZero(target) > 0) {
+                                ResourceVersionDownloadState.DONE
+                            } else {
+                                ResourceVersionDownloadState.IDLE
+                            }
                         )
                     }
                 )
@@ -325,14 +350,54 @@ private fun IosResourceDetail(summary: ModListItemUi, onBack: () -> Unit) {
         }
     }
 
+    val displayDetail = detail?.let { current ->
+        current.copy(
+            versions = current.versions.map { version ->
+                val state = downloadStates[version.id] ?: return@map version
+                version.copy(downloadState = state.first, progress = state.second)
+            }
+        )
+    }
+
     ResourceDetailPage(
-        detail = detail,
+        detail = displayDetail,
         loading = loading,
         error = error,
         onBack = onBack,
-        onRetry = { reloadKey++ }
+        onRetry = { reloadKey++ },
+        onDownload = { version ->
+            val currentState = downloadStates[version.id]?.first
+            if (currentState != ResourceVersionDownloadState.DOWNLOADING &&
+                currentState != ResourceVersionDownloadState.DONE &&
+                version.fileUrl.isNotBlank()
+            ) {
+                val target = downloadPath(summary.id, version.fileName.ifBlank { version.id })
+                scope.launch {
+                    downloadStates = downloadStates + (version.id to (ResourceVersionDownloadState.DOWNLOADING to 0f))
+                    try {
+                        ResourceDownloader.download(
+                            url = version.fileUrl,
+                            targetPath = target
+                        ) { downloaded, total ->
+                            val progress = if (total > 0) downloaded.toFloat() / total else 0f
+                            downloadStates = downloadStates + (
+                                version.id to (ResourceVersionDownloadState.DOWNLOADING to progress.coerceIn(0f, 1f))
+                                )
+                        }
+                        downloadStates = downloadStates + (version.id to (ResourceVersionDownloadState.DONE to 1f))
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        downloadStates = downloadStates + (version.id to (ResourceVersionDownloadState.FAILED to 0f))
+                    }
+                }
+            }
+        }
     )
 }
+
+private fun downloadPath(projectId: String, fileName: String): String =
+    DownloadLocation.resolve("downloads", projectId, fileName)
 
 private fun ModSummary.toUiItem(): ModListItemUi {
     val loader = loaders.firstOrNull {
