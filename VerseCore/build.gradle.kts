@@ -1,4 +1,4 @@
-plugins {
+﻿plugins {
     id("com.android.library")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.serialization")
@@ -45,6 +45,7 @@ kotlin {
 }
 
 dependencies {
+    api(project(":VerseShared"))
     implementation(project(":FclCore"))
     implementation("androidx.core:core-ktx:1.15.0")
     // 开发者 API Key 属于账号级写权限凭据，落盘必须加密（Keystore 托管的主密钥）

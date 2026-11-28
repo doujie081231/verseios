@@ -1,4 +1,4 @@
-package com.verse.explorer.core.account
+﻿package com.verse.explorer.core.account
 
 /**
  * 皮肤站为「Verse 启动器」签发的应用级 API Key（只读公开皮肤列表）。
@@ -12,7 +12,7 @@ package com.verse.explorer.core.account
  * 客户端内置凭据本质无法做到真正保密（CurseForge 的 key 也是同样处境）。
  * 真要轮换，改服务端记录 + 换这里的数组即可。
  */
-internal object SkinLibraryAppKey {
+object SkinLibraryAppKey {
 
     private const val MASK = 0x5A
 

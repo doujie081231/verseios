@@ -19,6 +19,14 @@ targets:
         CFBundleVersion: "1"
         UILaunchScreen: {}
         UIApplicationSupportsIndirectInputEvents: true
+        # 与 Android（sensorLandscape）一致：仅横屏
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UIRequiresFullScreen: true
         # Compose Multiplatform 必需：开启高刷新率，缺失会被 PlistSanityCheck 直接 abort
         CADisableMinimumFrameDurationOnPhone: true
     settings:

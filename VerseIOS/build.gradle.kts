@@ -19,6 +19,7 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             api(project(":VerseUIKit"))
+            api(project(":VerseShared"))
             implementation(project(":VerseUI"))
             implementation(compose.runtime)
             implementation(compose.foundation)
