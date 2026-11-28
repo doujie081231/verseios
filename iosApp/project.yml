@@ -19,6 +19,8 @@ targets:
         CFBundleVersion: "1"
         UILaunchScreen: {}
         UIApplicationSupportsIndirectInputEvents: true
+        # Compose Multiplatform 必需：开启高刷新率，缺失会被 PlistSanityCheck 直接 abort
+        CADisableMinimumFrameDurationOnPhone: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.verse.explorer.ios
