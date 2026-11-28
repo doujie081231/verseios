@@ -63,7 +63,7 @@ jobs:
         run: |
           xcodebuild \
             -project VerseIOS.xcodeproj \
-            -scheme VerseIOS \
+            -scheme VerseLauncherIOS \
             -configuration Release \
             -sdk iphoneos \
             -derivedDataPath build \
@@ -75,7 +75,7 @@ jobs:
       - name: Package unsigned IPA
         run: |
           mkdir -p out/Payload
-          cp -R iosApp/build/Build/Products/Release-iphoneos/VerseIOS.app out/Payload/
+          cp -R iosApp/build/Build/Products/Release-iphoneos/VerseLauncherIOS.app out/Payload/
           cd out && zip -qr VerseIOS-unsigned.ipa Payload
 
       - name: Upload IPA

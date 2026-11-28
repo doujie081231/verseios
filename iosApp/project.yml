@@ -4,7 +4,7 @@ options:
   deploymentTarget:
     iOS: "15.0"
 targets:
-  VerseIOS:
+  VerseLauncherIOS:
     type: application
     platform: iOS
     sources:
@@ -22,6 +22,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.verse.explorer.ios
+        PRODUCT_NAME: VerseLauncherIOS
         SWIFT_VERSION: "5.9"
         FRAMEWORK_SEARCH_PATHS:
           - $(SRCROOT)/../VerseIOS/build/bin/iosArm64/releaseFramework
@@ -33,12 +34,11 @@ targets:
         CODE_SIGN_IDENTITY: ""
         ENABLE_BITCODE: NO
 schemes:
-  VerseIOS:
+  VerseLauncherIOS:
     build:
       targets:
-        VerseIOS: all
+        VerseLauncherIOS: all
     run:
       config: Release
     archive:
       config: Release
-
