@@ -421,7 +421,7 @@ private fun IosSearchCategory(
 
     val current = selected
     if (current != null) {
-        IosResourceDetail(current, onBack = { selected = null })
+        IosResourceDetail(current, projectType, onBack = { selected = null })
         return
     }
 
@@ -450,7 +450,7 @@ private fun IosSearchCategory(
 
 /** 项目详情：并发拉取项目信息与文件版本列表 */
 @Composable
-private fun IosResourceDetail(summary: ModListItemUi, onBack: () -> Unit) {
+private fun IosResourceDetail(summary: ModListItemUi, projectType: String, onBack: () -> Unit) {
     var detail by remember(summary.id) { mutableStateOf<ResourceDetailUi?>(null) }
     var loading by remember(summary.id) { mutableStateOf(true) }
     var error by remember(summary.id) { mutableStateOf<String?>(null) }
@@ -543,6 +543,12 @@ private fun IosResourceDetail(summary: ModListItemUi, onBack: () -> Unit) {
                                 )
                         }
                         downloadStates = downloadStates + (version.id to (ResourceVersionDownloadState.DONE to 1f))
+                        // 下载完成后放进实例目录，进游戏直接生效
+                        installResourceFile(
+                            projectType = projectType,
+                            sourcePath = target,
+                            fileName = version.fileName.ifBlank { version.id }
+                        )
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Throwable) {
@@ -556,6 +562,29 @@ private fun IosResourceDetail(summary: ModListItemUi, onBack: () -> Unit) {
 
 private fun downloadPath(projectId: String, fileName: String): String =
     DownloadLocation.resolve("downloads", projectId, fileName)
+
+/** 把下载好的资源放进实例目录：模组/材质/光影分别落到 mods、resourcepacks、shaderpacks */
+@OptIn(ExperimentalForeignApi::class)
+private fun installResourceFile(projectType: String, sourcePath: String, fileName: String) {
+    val dirName = when (projectType) {
+        "mod" -> "mods"
+        "resourcepack" -> "resourcepacks"
+        "shader" -> "shaderpacks"
+        else -> return
+    }
+    val gameDir = getenv("GAME_DIR")?.toKString() ?: return
+    val fileManager = NSFileManager.defaultManager
+    val directory = "$gameDir/$dirName"
+    fileManager.createDirectoryAtPath(
+        path = directory,
+        withIntermediateDirectories = true,
+        attributes = null,
+        error = null
+    )
+    val destination = "$directory/$fileName"
+    fileManager.removeItemAtPath(destination, null)
+    fileManager.copyItemAtPath(sourcePath, destination, null)
+}
 
 private fun ModSummary.toUiItem(): ModListItemUi {
     val loader = loaders.firstOrNull {
