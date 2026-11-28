@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -20,8 +21,11 @@ import com.verse.explorer.app.ui.LauncherShell
 import com.verse.explorer.app.ui.Screen
 import com.verse.explorer.app.ui.components.PcFilterSelect
 import com.verse.explorer.app.ui.decodeImageBitmap
+import com.verse.explorer.app.ui.home.HomeHubState
 import com.verse.explorer.app.ui.home.HomePageContent
 import com.verse.explorer.app.ui.home.HomeVersionKind
+import com.verse.explorer.app.ui.home.HomeVersionUi
+import com.verse.explorer.app.ui.home.LocalHomeHub
 import com.verse.explorer.app.ui.home.VerseKeyValueStore
 import com.verse.explorer.app.ui.home.VerseStorageProvider
 import com.verse.explorer.app.ui.resources.DownloadPageFrame
@@ -60,6 +64,12 @@ import kotlinx.coroutines.launch
 import com.verse.explorer.app.ui.theme.VerseColors
 import com.verse.explorer.app.ui.theme.VerseExplorerTheme
 import com.verse.explorer.cardgrid.state.rememberCardGridState
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.toKString
+import platform.Foundation.NSFileManager
+import platform.Foundation.NSNotificationCenter
+import platform.Foundation.NSOperationQueue
+import platform.posix.getenv
 import platform.Foundation.NSDocumentDirectory
 import platform.Foundation.NSSearchPathForDirectoriesInDomains
 import platform.Foundation.NSUserDefaults
@@ -86,16 +96,54 @@ fun MainViewController(): UIViewController {
 private fun VerseIOSRoot() {
     var currentRoute by remember { mutableStateOf(Screen.Home.route) }
     val gridState = rememberCardGridState()
+    // 引擎启动状态：失败会回到可再次点击，成功则由原生 Surface 接管窗口
+    var engineLaunching by remember { mutableStateOf(false) }
+    var installedVersion by remember { mutableStateOf<String?>(null) }
     // 启动即预热版本清单：首次进入资源中心直接命中缓存，避免冷启动请求失败
     LaunchedEffect(Unit) {
         runCatching { VersionManifestRepository.fetch() }
+        installedVersion = VerseEngineBridge.firstInstalledVersion()
+        NSNotificationCenter.defaultCenter.addObserverForName(
+            name = "VerseEngineState",
+            `object` = null,
+            queue = NSOperationQueue.mainQueue
+        ) { notification ->
+            val state = notification?.userInfo?.get("state") as? String ?: return@addObserverForName
+            if (state == "error") {
+                engineLaunching = false
+            } else if (state == "preparing" || state == "downloading" ||
+                state == "launching" || state == "waiting_jit"
+            ) {
+                engineLaunching = true
+            }
+        }
     }
+
+    // 未安装任何版本时先指向「最新正式版」，点击启动会自动下载安装后再开游戏
+    val launchVersionId = installedVersion ?: "latest-release"
+    val hub = HomeHubState(
+        hasAccount = true,
+        currentVersion = HomeVersionUi(
+            id = launchVersionId,
+            displayName = installedVersion ?: "最新正式版"
+        ),
+        currentVersionId = launchVersionId,
+        launching = engineLaunching,
+        onLaunch = {
+            if (!engineLaunching) {
+                engineLaunching = true
+                VerseEngineBridge.launch(launchVersionId)
+            }
+        }
+    )
     LauncherShell(
         currentRoute = currentRoute,
         onNavigate = { currentRoute = it.route }
     ) {
         when (currentRoute) {
-            Screen.Home.route -> HomePageContent(gridState = gridState)
+            Screen.Home.route -> CompositionLocalProvider(LocalHomeHub provides hub) {
+                HomePageContent(gridState = gridState)
+            }
             Screen.Resources.route -> IosResourceCenter()
             else -> {
                 // 其余一级页签尚未迁移：先给出明确空态，避免点进来一片空白
@@ -589,5 +637,30 @@ private class UserDefaultsKeyValueStore : VerseKeyValueStore {
 
     override fun remove(key: String) {
         defaults.removeObjectForKey(keyOf(key))
+    }
+}
+
+/**
+ * iOS 引擎桥：只通过通知与原生层通信，避免 Kotlin/Native 直接依赖 App 内的 ObjC 符号。
+ * 安装与启动由 VerseEngineBridge.m 执行。
+ */
+@OptIn(ExperimentalForeignApi::class)
+object VerseEngineBridge {
+    private const val LAUNCH_NOTIFICATION = "VerseEngineLaunch"
+
+    /** 读取已安装版本（Amethyst 实例目录下的 versions/<id>/<id>.json） */
+    fun firstInstalledVersion(): String? {
+        val gameDir = getenv("GAME_DIR")?.toKString() ?: return null
+        val fileManager = NSFileManager.defaultManager
+        val versionsDir = "$gameDir/versions"
+        val names = fileManager.contentsOfDirectoryAtPath(versionsDir, null) as? List<*> ?: return null
+        return names.filterIsInstance<String>()
+            .filter { fileManager.fileExistsAtPath("$versionsDir/$it/$it.json") }
+            .maxOrNull()
+    }
+
+    /** 请求原生层安装并启动指定版本 */
+    fun launch(versionId: String) {
+        NSNotificationCenter.defaultCenter.postNotificationName(LAUNCH_NOTIFICATION, versionId)
     }
 }

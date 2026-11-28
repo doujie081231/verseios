@@ -81,6 +81,8 @@ targets:
         PRODUCT_NAME: VerseLauncherIOS
         SWIFT_VERSION: "5.9"
         CLANG_ENABLE_OBJC_ARC: YES
+        # Amethyst 依赖 Darwin 私有头（netinet6/in6.h），开启 Clang modules 会被判为错误
+        CLANG_ENABLE_MODULES: NO
         # 引擎运行时从 App 包内 Frameworks 加载 MoltenVK / ANGLE / OpenAL 等 dylib
         LD_RUNPATH_SEARCH_PATHS:
           - $(inherited)

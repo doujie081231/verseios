@@ -1,0 +1,14 @@
+diff --git a/Natives/MinecraftResourceDownloadTask.m b/Natives/MinecraftResourceDownloadTask.m
+--- a/Natives/MinecraftResourceDownloadTask.m
++++ b/Natives/MinecraftResourceDownloadTask.m
+@@ -33,10 +33,8 @@
+     BOOL fileExists = [NSFileManager.defaultManager fileExistsAtPath:path];
+     // logSuccess?
+     if (fileExists && [self checkSHA:sha forFile:path altName:altName]) {
+         if (success) success();
+         return nil;
+-    } else if (![self checkAccessWithDialog:YES]) {
+-        return nil;
+     }
+ 
+     NSString *name = altName ?: path.lastPathComponent;

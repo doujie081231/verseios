@@ -9,6 +9,7 @@ on:
       - "VerseUIKit/**"
       - "VerseShared/**"
       - "iosApp/**"
+      - "patches/**"
       - "third_party/Amethyst-iOS"
       - ".github/workflows/ios.yml"
       - "settings.gradle.kts"
@@ -32,6 +33,10 @@ jobs:
             Natives/external/AFNetworking \
             Natives/external/DBNumberedSlider \
             Natives/external/fishhook
+
+      - name: Patch Amethyst for offline installs
+        run: |
+          git -C third_party/Amethyst-iOS apply --whitespace=nowarn "$GITHUB_WORKSPACE/patches/amethyst-allow-offline-install.patch"
 
       - name: Install tools
         run: |
