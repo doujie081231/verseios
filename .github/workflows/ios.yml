@@ -108,7 +108,16 @@ jobs:
             curl -fL -o "jre$v.zip" "https://assets.angelauramc.dev/openjdk/ios-arm64/jre$v-ios-aarch64.zip"
             mkdir -p "jre$v-unzip" "java-$v-openjdk"
             unzip -oq "jre$v.zip" -d "jre$v-unzip"
-            tar -xf jre$v-unzip/jre$v-ios-aarch64.tar.xz -C "java-$v-openjdk"
+            echo "---- jre$v zip contents ----"
+            find "jre$v-unzip" -maxdepth 2 -mindepth 1 | head -20
+            tarfile="$(find "jre$v-unzip" -name '*.tar.xz' | head -1)"
+            if [ -n "$tarfile" ]; then
+              tar -xf "$tarfile" -C "java-$v-openjdk"
+            else
+              # 兼容 zip 内直接就是解压后的 JRE 目录
+              inner="$(find "jre$v-unzip" -maxdepth 1 -mindepth 1 -type d | head -1)"
+              cp -R "$inner/." "java-$v-openjdk/"
+            fi
             rm -rf "jre$v-unzip" "jre$v.zip" \
               "java-$v-openjdk/ASSEMBLY_EXCEPTION" "java-$v-openjdk/bin" "java-$v-openjdk/include" \
               "java-$v-openjdk/jre" "java-$v-openjdk/legal" "java-$v-openjdk/LICENSE" \
