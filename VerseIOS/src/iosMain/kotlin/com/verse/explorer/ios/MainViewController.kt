@@ -1,7 +1,16 @@
 package com.verse.explorer.ios
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -15,6 +24,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.ComposeUIViewController
 import com.verse.explorer.app.ui.LauncherShell
@@ -73,7 +85,9 @@ import com.verse.explorer.app.ui.theme.VerseColors
 import com.verse.explorer.app.ui.theme.VerseExplorerTheme
 import com.verse.explorer.cardgrid.state.rememberCardGridState
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.refTo
 import kotlinx.cinterop.toKString
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import platform.Foundation.NSFileManager
@@ -81,6 +95,13 @@ import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSNumber
 import platform.Foundation.NSOperationQueue
 import platform.posix.getenv
+import platform.posix.SEEK_END
+import platform.posix.SEEK_SET
+import platform.posix.fclose
+import platform.posix.fopen
+import platform.posix.fread
+import platform.posix.fseek
+import platform.posix.ftell
 
 import platform.Foundation.NSDocumentDirectory
 import platform.Foundation.NSSearchPathForDirectoriesInDomains
@@ -202,6 +223,7 @@ private fun VerseIOSRoot() {
                 installedVersion = id
                 VerseStorageProvider.store?.putString(CURRENT_VERSION_KEY, id)
             }
+            Screen.Console.route -> IosConsolePage()
             else -> {
                 // 其余一级页签尚未迁移：先给出明确空态，避免点进来一片空白
                 val label = com.verse.explorer.app.ui.mainNavItems
@@ -804,5 +826,89 @@ private class IosHomeVersionCardsSource : HomeVersionCardsSource {
 
     override fun removeCard(cardId: String) {
         state.value = state.value.copy(cards = state.value.cards.filterNot { it.cardId == cardId })
+    }
+}
+
+/**
+ * 问题反馈页：读取引擎写出的 latestlog.txt（只取末尾 512KB），每 2 秒刷新，
+ * 方便在设备上直接看到启动/安装失败原因。
+ */
+@Composable
+private fun IosConsolePage() {
+    var logLines by remember { mutableStateOf<List<String>>(emptyList()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            logLines = readLatestLogLines().takeLast(600)
+            delay(2000)
+        }
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 14.dp, vertical = 12.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "运行日志",
+                color = VerseColors.PcTextPrimary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "${logLines.size} 行 · 每 2 秒刷新",
+                color = VerseColors.PcTextMuted,
+                fontSize = 10.sp
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        if (logLines.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(
+                    text = "暂无日志，启动或安装后这里会显示 latestlog.txt",
+                    color = VerseColors.PcTextMuted,
+                    fontSize = 12.sp
+                )
+            }
+        } else {
+            LazyColumn(modifier = Modifier.fillMaxSize()) {
+                items(logLines.size) { index ->
+                    Text(
+                        text = logLines[index],
+                        color = VerseColors.PcTextSecondary,
+                        fontSize = 9.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalForeignApi::class)
+private fun readLatestLogLines(): List<String> {
+    val home = getenv("AME_HOME")?.toKString() ?: return emptyList()
+    val text = readTailText("$home/latestlog.txt")
+    return text.lines().filter { it.isNotBlank() }
+}
+
+@OptIn(ExperimentalForeignApi::class)
+private fun readTailText(path: String): String {
+    val file = fopen(path, "r") ?: return ""
+    return try {
+        fseek(file, 0, SEEK_END)
+        val size = ftell(file)
+        val start = if (size > 512L * 1024L) size - 512L * 1024L else 0L
+        fseek(file, start, SEEK_SET)
+        val buffer = ByteArray(64 * 1024)
+        val builder = StringBuilder()
+        while (true) {
+            val read = fread(buffer.refTo(0), 1uL, buffer.size.toULong(), file).toInt()
+            if (read <= 0) break
+            builder.append(buffer.decodeToString(0, read))
+        }
+        builder.toString()
+    } finally {
+        fclose(file)
     }
 }
