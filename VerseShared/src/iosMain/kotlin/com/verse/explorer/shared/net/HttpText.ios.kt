@@ -5,20 +5,55 @@ package com.verse.explorer.shared.net
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.readBytes
 import kotlinx.cinterop.reinterpret
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
 import platform.Foundation.NSData
+import platform.Foundation.NSError
+import platform.Foundation.NSHTTPURLResponse
+import platform.Foundation.NSMutableURLRequest
 import platform.Foundation.NSURL
+import platform.Foundation.NSURLResponse
+import platform.Foundation.NSURLSession
+import platform.Foundation.NSURLSessionConfiguration
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
-actual suspend fun httpGetText(url: String): String = withContext(Dispatchers.Default) {
+private val session: NSURLSession by lazy {
+    val configuration = NSURLSessionConfiguration.defaultSessionConfiguration().apply {
+        timeoutIntervalForRequest = 15.0
+        timeoutIntervalForResource = 20.0
+    }
+    NSURLSession.sessionWithConfiguration(configuration)
+}
+
+actual suspend fun httpGetText(url: String): String = suspendCancellableCoroutine { continuation ->
     val nsUrl = NSURL.URLWithString(url)
-        ?: throw IllegalArgumentException("无效 URL: $url")
-    // 同步读取返回 nil 表示网络失败或非 2xx 响应
-    val data = NSData.dataWithContentsOfURL(nsUrl) as? NSData
-        ?: throw IllegalStateException("无法获取 $url")
-    val text = data.toByteArrayCompat().decodeToString()
-    if (text.isBlank()) throw IllegalStateException("空响应")
-    text
+    if (nsUrl == null) {
+        continuation.resumeWithException(IllegalArgumentException("无效 URL: $url"))
+        return@suspendCancellableCoroutine
+    }
+    val request = NSMutableURLRequest(uRL = nsUrl).apply {
+        timeoutInterval = 15.0
+        setValue("application/json", forHTTPHeaderField = "Accept")
+        setValue("VerseExplorerX/1.0", forHTTPHeaderField = "User-Agent")
+    }
+    val task = session.dataTaskWithRequest(request) { data: NSData?, response: NSURLResponse?, error: NSError? ->
+        when {
+            error != null -> continuation.resumeWithException(
+                IllegalStateException("HTTP 请求失败: ${error.localizedDescription}")
+            )
+            data == null -> continuation.resumeWithException(IllegalStateException("空响应"))
+            else -> {
+                val status = (response as? NSHTTPURLResponse)?.statusCode?.toInt() ?: 0
+                if (status !in 200..299) {
+                    continuation.resumeWithException(IllegalStateException("HTTP $status"))
+                } else {
+                    continuation.resume(data.toByteArrayCompat().decodeToString())
+                }
+            }
+        }
+    }
+    continuation.invokeOnCancellation { task.cancel() }
+    task.resume()
 }
 
 private fun NSData.toByteArrayCompat(): ByteArray {
