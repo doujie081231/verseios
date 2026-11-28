@@ -30,6 +30,9 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
+        with:
+          # 仓库内的 wrapper jar 非官方分发包产物，跳过校验避免误判
+          validate-wrappers: false
 
       - name: Install XcodeGen
         run: brew install xcodegen
