@@ -26,10 +26,14 @@ import com.verse.explorer.app.ui.resources.DownloadPageFrame
 import com.verse.explorer.app.ui.resources.ModListItemUi
 import com.verse.explorer.app.ui.resources.RemoteImageLoader
 import com.verse.explorer.app.ui.resources.ResourceCenterScreen
+import com.verse.explorer.app.ui.resources.ResourceDetailPage
+import com.verse.explorer.app.ui.resources.ResourceDetailUi
 import com.verse.explorer.app.ui.resources.ResourceSearchPage
+import com.verse.explorer.app.ui.resources.ResourceVersionUi
 import com.verse.explorer.app.ui.resources.VersionListItemUi
 import com.verse.explorer.app.ui.resources.VersionsList
 import com.verse.explorer.app.ui.resources.VersionsPageKind
+import com.verse.explorer.app.ui.resources.formatFileSize
 import com.verse.explorer.app.ui.resources.modGameVersionOptions
 import com.verse.explorer.app.ui.resources.modLoaderOptions
 import com.verse.explorer.app.ui.resources.modSourceOptions
@@ -42,6 +46,8 @@ import com.verse.explorer.shared.version.RemoteVersion
 import com.verse.explorer.shared.version.VersionManifest
 import com.verse.explorer.shared.version.VersionManifestRepository
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import com.verse.explorer.app.ui.theme.VerseColors
 import com.verse.explorer.app.ui.theme.VerseExplorerTheme
 import com.verse.explorer.cardgrid.state.rememberCardGridState
@@ -169,6 +175,7 @@ private fun IosSearchCategory(
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var reloadKey by remember { mutableIntStateOf(0) }
+    var selected by remember { mutableStateOf<ModListItemUi?>(null) }
 
     val selects = buildList {
         if (showLoader) {
@@ -242,6 +249,12 @@ private fun IosSearchCategory(
         }
     }
 
+    val current = selected
+    if (current != null) {
+        IosResourceDetail(current, onBack = { selected = null })
+        return
+    }
+
     ResourceSearchPage(
         query = query,
         onQueryChange = { query = it },
@@ -258,10 +271,66 @@ private fun IosSearchCategory(
         error = error,
         items = items,
         onRetry = { reloadKey++ },
-        onItemClick = {},
+        onItemClick = { selected = it },
         onPrevPage = { if (page > 0) page-- },
         onNextPage = { if ((page + 1) * 15 < totalHits) page++ },
         emptyText = if (sourceFilter == "curseforge") "CurseForge 在 iOS 端暂未接入" else "未找到$countLabel"
+    )
+}
+
+/** 项目详情：并发拉取项目信息与文件版本列表 */
+@Composable
+private fun IosResourceDetail(summary: ModListItemUi, onBack: () -> Unit) {
+    var detail by remember(summary.id) { mutableStateOf<ResourceDetailUi?>(null) }
+    var loading by remember(summary.id) { mutableStateOf(true) }
+    var error by remember(summary.id) { mutableStateOf<String?>(null) }
+    var reloadKey by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(summary.id, reloadKey) {
+        loading = true
+        error = null
+        try {
+            coroutineScope {
+                val projectDeferred = async { ModrinthRepository.getProject(summary.id) }
+                val versionsDeferred = async { ModrinthRepository.getVersions(summary.id) }
+                val project = projectDeferred.await()
+                val versions = versionsDeferred.await()
+                detail = ResourceDetailUi(
+                    title = project.title,
+                    author = summary.author,
+                    downloads = project.downloads,
+                    iconUrl = project.iconUrl,
+                    description = project.description,
+                    loaders = project.loaders,
+                    gameVersions = project.gameVersions,
+                    versions = versions.map { version ->
+                        ResourceVersionUi(
+                            id = version.id,
+                            versionNumber = version.versionNumber.ifBlank { version.name },
+                            name = version.name,
+                            gameVersions = version.gameVersions,
+                            loaders = version.loaders,
+                            datePublished = version.datePublished,
+                            sizeText = formatFileSize(version.fileSize)
+                        )
+                    }
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            error = "获取项目详情失败: ${e.message}"
+        } finally {
+            loading = false
+        }
+    }
+
+    ResourceDetailPage(
+        detail = detail,
+        loading = loading,
+        error = error,
+        onBack = onBack,
+        onRetry = { reloadKey++ }
     )
 }
 
