@@ -4,28 +4,26 @@ package com.verse.explorer.shared.download
 
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
-import platform.Foundation.NSData
-import platform.Foundation.NSFileHandle
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSFileSize
 import platform.Foundation.NSNumber
+import platform.posix.fclose
+import platform.posix.fopen
+import platform.posix.fwrite
 
 actual fun openDownloadSink(path: String): DownloadSink {
-    val manager = NSFileManager.defaultManager
-    manager.createFileAtPath(path, contents = null, attributes = null)
-    val handle = NSFileHandle.fileHandleForWritingAtPath(path)
-        ?: throw IllegalStateException("无法写入 $path")
+    val file = fopen(path, "wb") ?: throw IllegalStateException("无法写入 $path")
     return object : DownloadSink {
         override fun write(bytes: ByteArray, offset: Int, length: Int) {
             if (length <= 0) return
             bytes.usePinned { pinned ->
-                val data = NSData.dataWithBytes(pinned.addressOf(offset), length.toULong())
-                handle.writeData(data)
+                val written = fwrite(pinned.addressOf(offset), 1uL, length.toULong(), file)
+                if (written.toInt() != length) throw IllegalStateException("写入失败: $path")
             }
         }
 
         override fun close() {
-            handle.closeFile()
+            fclose(file)
         }
     }
 }
