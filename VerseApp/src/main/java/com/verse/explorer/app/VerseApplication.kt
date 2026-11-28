@@ -89,6 +89,26 @@ class VerseApplication : Application(), ImageLoaderFactory {
         // 共享层的主页布局持久化：注入 SharedPreferences 实现（沿用 home_grid 偏好文件与键名）
         com.verse.explorer.app.ui.home.VerseStorageProvider.store =
             com.verse.explorer.app.ui.home.SharedPrefsKeyValueStore(this, "home_grid")
+        // 共享层的平台能力：打开链接 / 复制文本 / 版本信息
+        com.verse.explorer.app.ui.VersePlatformServices.openUrl = { url ->
+            runCatching {
+                startActivity(
+                    android.content.Intent(
+                        android.content.Intent.ACTION_VIEW,
+                        android.net.Uri.parse(url)
+                    ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+        }
+        com.verse.explorer.app.ui.VersePlatformServices.copyText = { text ->
+            runCatching {
+                val clipboard =
+                    getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("verse", text))
+            }
+        }
+        com.verse.explorer.app.ui.VersePlatformServices.versionName = BuildConfig.VERSION_NAME
+        com.verse.explorer.app.ui.VersePlatformServices.versionCode = BuildConfig.VERSION_CODE
         // 共享层的主页版本图标：整合包作者图标从游戏目录读取
         com.verse.explorer.app.ui.home.HomeVersionIconLoader.loader = { versionId ->
             runCatching {

@@ -32,6 +32,7 @@ import androidx.compose.ui.window.ComposeUIViewController
 import com.verse.explorer.app.ui.LauncherShell
 import com.verse.explorer.app.ui.Screen
 import com.verse.explorer.app.ui.components.PcFilterSelect
+import com.verse.explorer.app.ui.VersePlatformServices
 import com.verse.explorer.app.ui.decodeImageBitmap
 import com.verse.explorer.app.ui.home.EngineLaunchOverlay
 import com.verse.explorer.app.ui.home.HomeHubState
@@ -104,9 +105,13 @@ import platform.posix.fseek
 import platform.posix.ftell
 
 import platform.Foundation.NSDocumentDirectory
+import platform.Foundation.NSBundle
 import platform.Foundation.NSSearchPathForDirectoriesInDomains
+import platform.Foundation.NSURL
 import platform.Foundation.NSUserDefaults
 import platform.Foundation.NSUserDomainMask
+import platform.UIKit.UIApplication
+import platform.UIKit.UIPasteboard
 import platform.UIKit.UIViewController
 
 /** 当前选择的版本在 NSUserDefaults 里的键（共享层只认这个键名） */
@@ -123,6 +128,20 @@ fun MainViewController(): UIViewController {
     RemoteImageLoader.load = { url ->
         ModrinthRepository.fetchBytes(url)?.let { decodeImageBitmap(it) }
     }
+    // 共享层平台能力：打开链接 / 复制文本 / 版本信息
+    VersePlatformServices.openUrl = { url ->
+        NSURL.URLWithString(url)?.let {
+            UIApplication.sharedApplication.openURL(it, emptyMap<Any?, Any>(), null)
+        }
+    }
+    VersePlatformServices.copyText = { text ->
+        UIPasteboard.generalPasteboard.string = text
+    }
+    val bundleInfo = NSBundle.mainBundle.infoDictionary
+    VersePlatformServices.versionName =
+        bundleInfo?.get("CFBundleShortVersionString") as? String ?: "1.0.0"
+    VersePlatformServices.versionCode =
+        (bundleInfo?.get("CFBundleVersion") as? String)?.toIntOrNull() ?: 1
     return ComposeUIViewController {
         VerseExplorerTheme { VerseIOSRoot() }
     }
