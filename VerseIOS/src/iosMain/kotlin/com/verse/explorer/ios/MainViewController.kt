@@ -21,6 +21,7 @@ import com.verse.explorer.app.ui.LauncherShell
 import com.verse.explorer.app.ui.Screen
 import com.verse.explorer.app.ui.components.PcFilterSelect
 import com.verse.explorer.app.ui.decodeImageBitmap
+import com.verse.explorer.app.ui.home.EngineLaunchOverlay
 import com.verse.explorer.app.ui.home.HomeHubState
 import com.verse.explorer.app.ui.home.HomePageContent
 import com.verse.explorer.app.ui.home.HomeVersionKind
@@ -68,6 +69,7 @@ import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.toKString
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSNotificationCenter
+import platform.Foundation.NSNumber
 import platform.Foundation.NSOperationQueue
 import platform.posix.getenv
 import platform.Foundation.NSDocumentDirectory
@@ -99,6 +101,9 @@ private fun VerseIOSRoot() {
     // 引擎启动状态：失败会回到可再次点击，成功则由原生 Surface 接管窗口
     var engineLaunching by remember { mutableStateOf(false) }
     var installedVersion by remember { mutableStateOf<String?>(null) }
+    var engineState by remember { mutableStateOf("") }
+    var engineMessage by remember { mutableStateOf<String?>(null) }
+    var engineProgress by remember { mutableStateOf(0f) }
     // 启动即预热版本清单：首次进入资源中心直接命中缓存，避免冷启动请求失败
     LaunchedEffect(Unit) {
         runCatching { VersionManifestRepository.fetch() }
@@ -108,7 +113,11 @@ private fun VerseIOSRoot() {
             `object` = null,
             queue = NSOperationQueue.mainQueue
         ) { notification ->
-            val state = notification?.userInfo?.get("state") as? String ?: return@addObserverForName
+            val info = notification?.userInfo
+            val state = info?.get("state") as? String ?: return@addObserverForName
+            engineState = state
+            engineMessage = info["message"] as? String
+            engineProgress = (info["progress"] as? NSNumber)?.floatValue ?: engineProgress
             if (state == "error") {
                 engineLaunching = false
             } else if (state == "preparing" || state == "downloading" ||
@@ -136,6 +145,7 @@ private fun VerseIOSRoot() {
             }
         }
     )
+    Box(Modifier.fillMaxSize()) {
     LauncherShell(
         currentRoute = currentRoute,
         onNavigate = { currentRoute = it.route }
@@ -157,6 +167,14 @@ private fun VerseIOSRoot() {
                     )
                 }
             }
+        }
+    }
+        if (engineLaunching) {
+            EngineLaunchOverlay(
+                state = engineState,
+                message = engineMessage,
+                progress = engineProgress
+            )
         }
     }
 }
