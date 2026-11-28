@@ -177,6 +177,18 @@ internal class IosEngineSettingsService : VerseEngineSettingsService {
     override fun openCustomControls() {
         hostRequest("ui.customControls")
     }
+
+    override fun versionRenderer(versionId: String): String? =
+        defaults.stringForKey("verse.versionRenderer.$versionId")
+
+    override fun setVersionRenderer(versionId: String, renderer: String) {
+        val key = "verse.versionRenderer.$versionId"
+        if (renderer.isBlank()) {
+            defaults.removeObjectForKey(key)
+        } else {
+            defaults.setObject(renderer, forKey = key)
+        }
+    }
 }
 
 internal class IosLanService : VerseLanService {

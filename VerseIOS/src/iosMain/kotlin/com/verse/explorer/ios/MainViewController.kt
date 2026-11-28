@@ -1,6 +1,8 @@
 package com.verse.explorer.ios
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.clickable
+import androidx.compose.material3.Surface
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -51,8 +53,10 @@ import com.verse.explorer.app.ui.home.VerseKeyValueStore
 import com.verse.explorer.app.ui.home.VerseStorageProvider
 import com.verse.explorer.app.ui.host.VerseAccountsPage
 import com.verse.explorer.app.ui.host.VerseLanPage
+import com.verse.explorer.app.ui.host.VerseLanProvider
 import com.verse.explorer.app.ui.host.VerseSettingsPage
 import com.verse.explorer.app.ui.host.VerseTransferPage
+import com.verse.explorer.app.ui.host.VerseVersionSettingsPage
 import com.verse.explorer.app.ui.resources.DownloadPageFrame
 import com.verse.explorer.app.ui.resources.ModListItemUi
 import com.verse.explorer.app.ui.resources.RemoteImageLoader
@@ -120,6 +124,9 @@ import platform.UIKit.UIViewController
 
 /** 当前选择的版本在 NSUserDefaults 里的键（共享层只认这个键名） */
 private const val CURRENT_VERSION_KEY = "engine.currentVersion"
+
+/** 版本设置伪路由：不属于一级页签，返回时回到主页 */
+private const val VERSION_SETTINGS_ROUTE = "version_settings"
 
 fun MainViewController(): UIViewController {
     // 主页布局持久化：iOS 使用 NSUserDefaults，键名与 Android 语义一致
@@ -229,7 +236,7 @@ private fun VerseIOSRoot() {
                 VerseEngineBridge.launch(id)
             }
         },
-        onOpenVersionSettings = { currentRoute = Screen.Resources.route }
+        onOpenVersionSettings = { currentRoute = VERSION_SETTINGS_ROUTE }
     )
     Box(Modifier.fillMaxSize()) {
     LauncherShell(
@@ -253,6 +260,17 @@ private fun VerseIOSRoot() {
             Screen.Settings.route -> VerseSettingsPage()
             Screen.Lan.route -> VerseLanPage()
             Screen.Transfer.route -> VerseTransferPage()
+            VERSION_SETTINGS_ROUTE -> VerseVersionSettingsPage(
+                installedVersions = VerseEngineBridge.installedVersions(),
+                onLaunch = { id ->
+                    if (!engineLaunching) {
+                        engineLaunching = true
+                        VerseStorageProvider.store?.putString(CURRENT_VERSION_KEY, id)
+                        VerseEngineBridge.launch(id)
+                    }
+                },
+                onBack = { currentRoute = Screen.Home.route }
+            )
             else -> {
                 // 其余一级页签尚未迁移：先给出明确空态，避免点进来一片空白
                 val label = com.verse.explorer.app.ui.mainNavItems
@@ -894,10 +912,20 @@ private class IosHomeVersionCardsSource : HomeVersionCardsSource {
 @Composable
 private fun IosConsolePage() {
     var logLines by remember { mutableStateOf<List<String>>(emptyList()) }
-    LaunchedEffect(Unit) {
+    var showOld by remember { mutableStateOf(false) }
+    LaunchedEffect(showOld) {
         while (true) {
-            logLines = readLatestLogLines().takeLast(600)
+            logLines = readLogLines(showOld).takeLast(800)
             delay(2000)
+        }
+    }
+    // 崩溃特征行：直接顶在页头，避免用户需要翻几百行日志才能看到原因
+    val crashLine = remember(logLines) {
+        logLines.lastOrNull { line ->
+            line.contains("Crash report", ignoreCase = true) ||
+                line.contains("FATAL", ignoreCase = true) ||
+                line.contains("Exception in thread", ignoreCase = true) ||
+                line.contains("OutOfMemoryError", ignoreCase = true)
         }
     }
     Column(
@@ -907,7 +935,7 @@ private fun IosConsolePage() {
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = "运行日志",
+                text = if (showOld) "上次运行日志" else "运行日志",
                 color = VerseColors.PcTextPrimary,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold
@@ -918,12 +946,55 @@ private fun IosConsolePage() {
                 color = VerseColors.PcTextMuted,
                 fontSize = 10.sp
             )
+            Spacer(Modifier.weight(1f))
+            Text(
+                text = if (showOld) "看当前" else "看上次",
+                color = VerseColors.PcAccent,
+                fontSize = 11.sp,
+                modifier = Modifier
+                    .clickable { showOld = !showOld }
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            )
+            Text(
+                text = "复制",
+                color = VerseColors.PcAccent,
+                fontSize = 11.sp,
+                modifier = Modifier
+                    .clickable {
+                        UIPasteboard.generalPasteboard.string = logLines.joinToString("\n")
+                    }
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            )
+            Text(
+                text = "分享",
+                color = VerseColors.PcAccent,
+                fontSize = 11.sp,
+                modifier = Modifier
+                    .clickable { VerseLanProvider.service?.shareLog() }
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            )
         }
         Spacer(Modifier.height(8.dp))
+        crashLine?.let { line ->
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
+                color = VerseColors.PcRed.copy(alpha = 0.14f)
+            ) {
+                Text(
+                    text = "检测到崩溃信息：$line",
+                    color = VerseColors.PcRed,
+                    fontSize = 11.sp,
+                    maxLines = 2,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+        }
         if (logLines.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
-                    text = "暂无日志，启动或安装后这里会显示 latestlog.txt",
+                    text = if (showOld) "没有上次运行的日志" else "暂无日志，启动或安装后这里会显示最新日志",
                     color = VerseColors.PcTextMuted,
                     fontSize = 12.sp
                 )
@@ -931,9 +1002,17 @@ private fun IosConsolePage() {
         } else {
             LazyColumn(modifier = Modifier.fillMaxSize()) {
                 items(logLines.size) { index ->
+                    val line = logLines[index]
+                    val lower = line.lowercase()
+                    val color = when {
+                        lower.contains("error") || lower.contains("exception") ||
+                            lower.contains("fatal") -> VerseColors.PcRed
+                        lower.contains("warn") -> VerseColors.PcOrange
+                        else -> VerseColors.PcTextSecondary
+                    }
                     Text(
-                        text = logLines[index],
-                        color = VerseColors.PcTextSecondary,
+                        text = line,
+                        color = color,
                         fontSize = 9.sp,
                         fontFamily = FontFamily.Monospace
                     )
@@ -944,10 +1023,10 @@ private fun IosConsolePage() {
 }
 
 @OptIn(ExperimentalForeignApi::class)
-private fun readLatestLogLines(): List<String> {
+private fun readLogLines(showOld: Boolean): List<String> {
     val home = getenv("AME_HOME")?.toKString() ?: return emptyList()
-    val text = readTailText("$home/latestlog.txt")
-    return text.lines().filter { it.isNotBlank() }
+    val name = if (showOld) "latestlog.old.txt" else "latestlog.txt"
+    return readTailText("$home/$name").lines().filter { it.isNotBlank() }
 }
 
 @OptIn(ExperimentalForeignApi::class)

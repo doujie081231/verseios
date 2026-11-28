@@ -147,6 +147,14 @@ static NSString *verseRendererForVersion(NSString *versionId) {
 
     [self updateProfileForVersion:versionId];
 
+    // 版本级渲染器覆盖：设置页为单个版本指定渲染器后，启动该版本时生效
+    NSString *rendererOverride = [NSUserDefaults.standardUserDefaults
+        stringForKey:[NSString stringWithFormat:@"verse.versionRenderer.%@", versionId]];
+    if (rendererOverride.length > 0) {
+        setPrefObject(@"video.renderer", rendererOverride);
+        NSLog(@"[VerseEngine] Renderer override for %@: %@", versionId, rendererOverride);
+    }
+
     if (remoteVersionList.count > 2) {
         [self startDownload:versionId];
         return;

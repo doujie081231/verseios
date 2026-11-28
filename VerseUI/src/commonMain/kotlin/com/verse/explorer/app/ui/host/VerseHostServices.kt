@@ -54,6 +54,9 @@ interface VerseEngineSettingsService {
     fun memoryRangeMb(): IntRange = 512..4096
     /** 打开平台自带的触控布局编辑器；不支持的平台为空操作 */
     fun openCustomControls() = Unit
+    /** 某个已安装版本单独指定的渲染器；null/空串表示跟随全局 */
+    fun versionRenderer(versionId: String): String? = null
+    fun setVersionRenderer(versionId: String, renderer: String) = Unit
 }
 
 object VerseEngineSettingsProvider {
