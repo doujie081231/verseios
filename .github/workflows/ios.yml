@@ -51,7 +51,8 @@ jobs:
 
       - name: Build JavaApp jars
         run: |
-          gmake -C third_party/Amethyst-iOS/JavaApp -j$(sysctl -n hw.ncpu) BOOTJDK="$JAVA_HOME/bin"
+          # 上游 Makefile 的 check_empty_classes 与并行编译存在竞态，改为串行构建
+          gmake -C third_party/Amethyst-iOS/JavaApp BOOTJDK="$JAVA_HOME/bin"
           ls -la third_party/Amethyst-iOS/JavaApp/build
 
       - name: Set up JDK 17 (Gradle)
