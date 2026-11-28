@@ -73,13 +73,14 @@ import platform.Foundation.NSNumber
 import platform.Foundation.NSOperationQueue
 import platform.posix.getenv
 
-/** 当前选择的版本在 NSUserDefaults 里的键（共享层只认这个键名） */
-private const val CURRENT_VERSION_KEY = "engine.currentVersion"
 import platform.Foundation.NSDocumentDirectory
 import platform.Foundation.NSSearchPathForDirectoriesInDomains
 import platform.Foundation.NSUserDefaults
 import platform.Foundation.NSUserDomainMask
 import platform.UIKit.UIViewController
+
+/** 当前选择的版本在 NSUserDefaults 里的键（共享层只认这个键名） */
+private const val CURRENT_VERSION_KEY = "engine.currentVersion"
 
 fun MainViewController(): UIViewController {
     // 主页布局持久化：iOS 使用 NSUserDefaults，键名与 Android 语义一致
