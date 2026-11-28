@@ -21,6 +21,7 @@ import com.verse.explorer.app.ui.Screen
 import com.verse.explorer.app.ui.components.PcFilterSelect
 import com.verse.explorer.app.ui.decodeImageBitmap
 import com.verse.explorer.app.ui.home.HomePageContent
+import com.verse.explorer.app.ui.home.HomeVersionKind
 import com.verse.explorer.app.ui.home.VerseKeyValueStore
 import com.verse.explorer.app.ui.home.VerseStorageProvider
 import com.verse.explorer.app.ui.resources.DownloadPageFrame
@@ -32,6 +33,8 @@ import com.verse.explorer.app.ui.resources.ResourceDetailUi
 import com.verse.explorer.app.ui.resources.ResourceSearchPage
 import com.verse.explorer.app.ui.resources.ResourceVersionDownloadState
 import com.verse.explorer.app.ui.resources.ResourceVersionUi
+import com.verse.explorer.app.ui.resources.VersionDetailPage
+import com.verse.explorer.app.ui.resources.VersionDetailUi
 import com.verse.explorer.app.ui.resources.VersionListItemUi
 import com.verse.explorer.app.ui.resources.VersionsList
 import com.verse.explorer.app.ui.resources.VersionsPageKind
@@ -429,6 +432,7 @@ private fun IosDownloadPage() {
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var reloadKey by remember { mutableIntStateOf(0) }
+    var selectedVersion by remember { mutableStateOf<VersionListItemUi?>(null) }
 
     LaunchedEffect(reloadKey) {
         loading = true
@@ -449,6 +453,12 @@ private fun IosDownloadPage() {
     }
     val items = remember(categorized, tab) { categorized.toItems(tab) }
 
+    val current = selectedVersion
+    if (current != null) {
+        IosVersionDetail(current, onBack = { selectedVersion = null })
+        return
+    }
+
     DownloadPageFrame(
         sourceLabel = "BMCLAPI 镜像",
         count = items.size,
@@ -468,12 +478,72 @@ private fun IosDownloadPage() {
                 error = error,
                 sourceLabel = "BMCLAPI 镜像",
                 onRetry = { reloadKey++ },
-                onItemClick = {},
+                onItemClick = {
+                    if (it.manifestUrl.isNotBlank()) selectedVersion = it
+                },
                 onDelete = {},
                 emptyText = if (tab == 4) "暂无已安装版本" else "暂无可下载版本"
             )
         }
     }
+}
+
+/** 版本详情：读取版本 json，展示 Java/依赖库/客户端等信息 */
+@Composable
+private fun IosVersionDetail(item: VersionListItemUi, onBack: () -> Unit) {
+    var detail by remember(item.id) { mutableStateOf<VersionDetailUi?>(null) }
+    var loading by remember(item.id) { mutableStateOf(true) }
+    var error by remember(item.id) { mutableStateOf<String?>(null) }
+    var reloadKey by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(item.id, reloadKey) {
+        loading = true
+        error = null
+        try {
+            val info = VersionManifestRepository.fetchVersionDetail(item.manifestUrl)
+            detail = VersionDetailUi(
+                id = info.id.ifBlank { item.id },
+                typeLabel = versionTypeLabel(info.type),
+                kind = versionKindOf(info.type),
+                releaseDate = info.releaseTime.take(10),
+                mainClass = info.mainClass,
+                inheritsFrom = info.inheritsFrom,
+                javaVersion = info.javaVersion,
+                librariesCount = info.librariesCount,
+                clientSizeText = formatFileSize(info.clientSize),
+                assetIndexId = info.assetIndexId
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            error = "获取版本详情失败: ${e.message}"
+        } finally {
+            loading = false
+        }
+    }
+
+    VersionDetailPage(
+        detail = detail,
+        loading = loading,
+        error = error,
+        onBack = onBack,
+        onRetry = { reloadKey++ },
+        installHint = "iOS 端暂不支持安装游戏版本，此处仅展示版本信息。"
+    )
+}
+
+private fun versionTypeLabel(type: String): String = when (type) {
+    "snapshot" -> "快照"
+    "special" -> "愚人节"
+    "old_alpha" -> "Old Alpha"
+    "old_beta" -> "Old Beta"
+    else -> "正式版"
+}
+
+private fun versionKindOf(type: String): HomeVersionKind = when (type) {
+    "snapshot", "special" -> HomeVersionKind.SNAPSHOT
+    "old_alpha", "old_beta" -> HomeVersionKind.OLD
+    else -> HomeVersionKind.RELEASE
 }
 
 /** 分类结果按页签映射为共享列表行 */
@@ -501,7 +571,8 @@ private fun RemoteVersion.toUiItem(kind: VersionsPageKind, badge: String): Versi
         badgeLabel = badge,
         meta = releaseTime.take(10),
         installed = false,
-        rust = false
+        rust = false,
+        manifestUrl = url
     )
 
 /** NSUserDefaults 键值存储：统一加前缀，避免与系统其它键冲突 */

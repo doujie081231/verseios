@@ -32,6 +32,19 @@ data class VersionManifest(
     val versions: List<RemoteVersion> = emptyList()
 )
 
+/** 版本详情（来自版本 json） */
+data class VersionDetailInfo(
+    val id: String,
+    val type: String,
+    val releaseTime: String,
+    val mainClass: String,
+    val inheritsFrom: String?,
+    val javaVersion: String?,
+    val librariesCount: Int,
+    val clientSize: Long,
+    val assetIndexId: String?
+)
+
 /** 按页签分类后的版本清单 */
 data class CategorizedVersions(
     val release: List<RemoteVersion> = emptyList(),
@@ -162,6 +175,34 @@ object VersionManifestRepository {
         )
     }
 
+    /** 读取单个版本的详情 json */
+    suspend fun fetchVersionDetail(url: String): VersionDetailInfo {
+        if (url.isBlank()) throw IllegalArgumentException("版本详情地址为空")
+        val dto: VersionJsonDto = verseHttpClient.get(url) {
+            header(HttpHeaders.Accept, "application/json")
+            header(HttpHeaders.UserAgent, "VerseExplorerX/1.0")
+        }.body()
+        val java = dto.javaVersion
+        return VersionDetailInfo(
+            id = dto.id.orEmpty(),
+            type = dto.type ?: "release",
+            releaseTime = dto.releaseTime.orEmpty(),
+            mainClass = dto.mainClass.orEmpty(),
+            inheritsFrom = dto.inheritsFrom?.takeIf { it.isNotBlank() },
+            javaVersion = java?.let { info ->
+                val major = info.majorVersion
+                if (major != null && major > 0) {
+                    info.component?.takeIf { it.isNotBlank() }?.let { "$major ($it)" } ?: "$major"
+                } else {
+                    info.component
+                }
+            },
+            librariesCount = dto.libraries?.size ?: 0,
+            clientSize = dto.downloads?.client?.size ?: 0L,
+            assetIndexId = dto.assetIndex?.id?.takeIf { it.isNotBlank() }
+        )
+    }
+
     /** 愚人节版本在清单里仍标记为 release/snapshot，需要按 id 单独归类 */
     private val aprilFoolsIds = setOf(
         "26.1.1", "26w14a", "25w14craftmine", "24w14potato",
@@ -187,5 +228,39 @@ object VersionManifestRepository {
         val type: String? = null,
         val url: String? = null,
         val releaseTime: String? = null
+    )
+
+    @Serializable
+    private data class VersionJsonDto(
+        val id: String? = null,
+        val type: String? = null,
+        val releaseTime: String? = null,
+        val mainClass: String? = null,
+        val inheritsFrom: String? = null,
+        val javaVersion: JavaVersionDto? = null,
+        val libraries: List<kotlinx.serialization.json.JsonElement>? = null,
+        val assetIndex: AssetIndexDto? = null,
+        val downloads: DownloadsDto? = null
+    )
+
+    @Serializable
+    private data class JavaVersionDto(
+        val component: String? = null,
+        val majorVersion: Int? = null
+    )
+
+    @Serializable
+    private data class AssetIndexDto(
+        val id: String? = null
+    )
+
+    @Serializable
+    private data class DownloadsDto(
+        val client: ClientDto? = null
+    )
+
+    @Serializable
+    private data class ClientDto(
+        val size: Long = 0
     )
 }

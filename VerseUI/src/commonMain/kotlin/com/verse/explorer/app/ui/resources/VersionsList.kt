@@ -61,7 +61,9 @@ data class VersionListItemUi(
     /** 当前页签是否为「已安装」（决定尾部是删除按钮还是进入箭头） */
     val installed: Boolean = false,
     /** Rust 版（原生引擎）条目 */
-    val rust: Boolean = false
+    val rust: Boolean = false,
+    /** 版本详情 json 地址（下载页点击进入详情时使用） */
+    val manifestUrl: String = ""
 )
 
 /**
