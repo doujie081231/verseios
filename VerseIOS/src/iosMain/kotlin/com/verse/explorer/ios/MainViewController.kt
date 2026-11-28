@@ -48,6 +48,10 @@ fun MainViewController(): UIViewController {
 private fun VerseIOSRoot() {
     var currentRoute by remember { mutableStateOf(Screen.Home.route) }
     val gridState = rememberCardGridState()
+    // 启动即预热版本清单：首次进入资源中心直接命中缓存，避免冷启动请求失败
+    LaunchedEffect(Unit) {
+        runCatching { VersionManifestRepository.fetch() }
+    }
     LauncherShell(
         currentRoute = currentRoute,
         onNavigate = { currentRoute = it.route }

@@ -8,8 +8,13 @@ import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.http.HttpHeaders
 import io.ktor.serialization.kotlinx.json.json
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlin.time.Duration.Companion.minutes
@@ -47,7 +52,9 @@ object VersionManifestRepository {
 
     private val manifestUrls = listOf(
         "https://bmclapi2.bangbang93.com/mc/game/version_manifest.json",
-        "https://piston-meta.mojang.com/mc/game/version_manifest.json"
+        "https://piston-meta.mojang.com/mc/game/version_manifest.json",
+        // 旧官方域名：部分网络下 piston-meta 不可达时可兜底
+        "https://launchermeta.mojang.com/mc/game/version_manifest.json"
     )
 
     private val jsonFormat = Json {
@@ -61,43 +68,76 @@ object VersionManifestRepository {
             json(jsonFormat)
         }
         install(HttpTimeout) {
-            connectTimeoutMillis = 10_000
-            requestTimeoutMillis = 15_000
-            socketTimeoutMillis = 15_000
+            connectTimeoutMillis = 15_000
+            requestTimeoutMillis = 20_000
+            socketTimeoutMillis = 20_000
         }
     }
+
+    /** 并发下载去重：启动预热与页面首帧可能同时触发，避免重复联网 */
+    private val mutex = Mutex()
 
     private var cachedManifest: VersionManifest? = null
     private var cachedAt: TimeSource.Monotonic.ValueTimeMark? = null
 
     suspend fun fetch(forceRefresh: Boolean = false): VersionManifest {
-        val mark = cachedAt
-        val cached = cachedManifest
-        if (!forceRefresh && cached != null && mark != null && mark.elapsedNow() < 10.minutes) {
-            return cached
-        }
+        if (!forceRefresh) cachedIfFresh()?.let { return it }
 
-        val manifest = coroutineScope {
-            val attempts = manifestUrls.map { url ->
-                async { runCatching { fetchFrom(url) } }
-            }
-            var firstSuccess: VersionManifest? = null
-            var lastFailure: Throwable? = null
-            for (attempt in attempts) {
-                val result = attempt.await()
-                result.onSuccess { if (firstSuccess == null) firstSuccess = it }
-                result.onFailure { lastFailure = it }
-                if (firstSuccess != null) break
-            }
-            firstSuccess ?: throw IllegalStateException(
-                lastFailure?.message ?: "无法获取版本清单",
-                lastFailure
-            )
+        return mutex.withLock {
+            if (!forceRefresh) cachedIfFresh()?.let { return@withLock it }
+            val manifest = loadWithRetry()
+            cachedManifest = manifest
+            cachedAt = TimeSource.Monotonic.markNow()
+            manifest
         }
+    }
 
-        cachedManifest = manifest
-        cachedAt = TimeSource.Monotonic.markNow()
-        return manifest
+    private fun cachedIfFresh(): VersionManifest? {
+        val mark = cachedAt ?: return null
+        val cached = cachedManifest ?: return null
+        return cached.takeIf { mark.elapsedNow() < 10.minutes }
+    }
+
+    /**
+     * 首次打开时可能遇到镜像冷启动或瞬时 502：失败后短暂等待再完整重试一轮，
+     * 仍失败才把错误交给界面。
+     */
+    private suspend fun loadWithRetry(): VersionManifest {
+        var lastFailure: Throwable? = null
+        repeat(2) { attempt ->
+            if (attempt > 0) delay(600)
+            val result = runCatching { loadFromMirrors() }
+            result.getOrNull()?.let { return it }
+            lastFailure = result.exceptionOrNull()
+        }
+        throw IllegalStateException(
+            lastFailure?.message ?: "无法获取版本清单",
+            lastFailure
+        )
+    }
+
+    /** 所有镜像并发请求，先成功者即刻返回，慢源取消，避免首屏被阻塞 */
+    private suspend fun loadFromMirrors(): VersionManifest = coroutineScope {
+        val attempts = manifestUrls.map { url ->
+            async { runCatching { fetchFrom(url) } }
+        }
+        val pending = attempts.toMutableList()
+        var success: VersionManifest? = null
+        var lastFailure: Throwable? = null
+        while (pending.isNotEmpty() && success == null) {
+            val selection = select<Pair<Deferred<Result<VersionManifest>>, Result<VersionManifest>>> {
+                pending.forEach { deferred ->
+                    deferred.onAwait { deferred to it }
+                }
+            }
+            pending.remove(selection.first)
+            selection.second.onSuccess { success = it }.onFailure { lastFailure = it }
+        }
+        pending.forEach { it.cancel() }
+        success ?: throw IllegalStateException(
+            lastFailure?.message ?: "无法获取版本清单",
+            lastFailure
+        )
     }
 
     /** 按页签分类：愚人节版本归入「愚人节版」，旧版本合并 alpha/beta */
