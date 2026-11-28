@@ -23,6 +23,13 @@ import com.verse.explorer.app.ui.components.PcFilterSelect
 import com.verse.explorer.app.ui.decodeImageBitmap
 import com.verse.explorer.app.ui.home.EngineLaunchOverlay
 import com.verse.explorer.app.ui.home.HomeHubState
+import com.verse.explorer.app.ui.home.HomeVersionActions
+import com.verse.explorer.app.ui.home.HomeVersionCardState
+import com.verse.explorer.app.ui.home.HomeVersionCardStatus
+import com.verse.explorer.app.ui.home.HomeVersionCardsSnapshot
+import com.verse.explorer.app.ui.home.HomeVersionCardsSource
+import com.verse.explorer.app.ui.home.LocalHomeVersionActions
+import com.verse.explorer.app.ui.home.LocalHomeVersionCardsSource
 import com.verse.explorer.app.ui.home.HomePageContent
 import com.verse.explorer.app.ui.home.HomeVersionKind
 import com.verse.explorer.app.ui.home.HomeVersionUi
@@ -67,6 +74,8 @@ import com.verse.explorer.app.ui.theme.VerseExplorerTheme
 import com.verse.explorer.cardgrid.state.rememberCardGridState
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.toKString
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSNumber
@@ -163,13 +172,30 @@ private fun VerseIOSRoot() {
             }
         }
     )
+    // 主页版本卡片数据源：已安装版本各生成一张卡片，安装/删除后刷新
+    val versionCardsSource = remember { IosHomeVersionCardsSource() }
+    LaunchedEffect(installTick) { versionCardsSource.refresh() }
+    val versionActions = HomeVersionActions(
+        onLaunch = { id ->
+            if (!engineLaunching) {
+                engineLaunching = true
+                VerseStorageProvider.store?.putString(CURRENT_VERSION_KEY, id)
+                VerseEngineBridge.launch(id)
+            }
+        },
+        onOpenVersionSettings = { currentRoute = Screen.Resources.route }
+    )
     Box(Modifier.fillMaxSize()) {
     LauncherShell(
         currentRoute = currentRoute,
         onNavigate = { currentRoute = it.route }
     ) {
         when (currentRoute) {
-            Screen.Home.route -> CompositionLocalProvider(LocalHomeHub provides hub) {
+            Screen.Home.route -> CompositionLocalProvider(
+                LocalHomeHub provides hub,
+                LocalHomeVersionActions provides versionActions,
+                LocalHomeVersionCardsSource provides versionCardsSource
+            ) {
                 HomePageContent(gridState = gridState)
             }
             Screen.Resources.route -> IosResourceCenter(installTick) { id ->
@@ -748,5 +774,35 @@ object VerseEngineBridge {
     /** 只安装指定版本，完成后由原生层回报 installed 状态 */
     fun install(versionId: String) {
         NSNotificationCenter.defaultCenter.postNotificationName(INSTALL_NOTIFICATION, versionId)
+    }
+}
+
+/**
+ * 主页版本卡片数据源：把已安装版本映射成卡片。
+ * 卡片移除只影响网格，不删除已安装版本。
+ */
+@OptIn(ExperimentalForeignApi::class)
+private class IosHomeVersionCardsSource : HomeVersionCardsSource {
+    private val state = MutableStateFlow(HomeVersionCardsSnapshot(initialized = false))
+
+    override val snapshots: Flow<HomeVersionCardsSnapshot> = state
+
+    fun refresh() {
+        val ids = VerseEngineBridge.installedVersions()
+        state.value = HomeVersionCardsSnapshot(
+            initialized = true,
+            cards = ids.map { id ->
+                HomeVersionCardState(
+                    cardId = "version:$id",
+                    versionId = id,
+                    status = HomeVersionCardStatus.AVAILABLE,
+                    version = HomeVersionUi(id = id, displayName = id)
+                )
+            }
+        )
+    }
+
+    override fun removeCard(cardId: String) {
+        state.value = state.value.copy(cards = state.value.cards.filterNot { it.cardId == cardId })
     }
 }
