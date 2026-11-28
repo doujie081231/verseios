@@ -1,4 +1,4 @@
-package com.verse.explorer.app.ui
+﻿package com.verse.explorer.app.ui
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -540,7 +540,7 @@ internal fun VersionIcon(
     }
     // 共享缓存：主页卡片与列表行复用同一份解码结果
     val assetBitmap = remember(iconAssetPath) {
-        com.verse.explorer.app.ui.components.AssetIconCache.get(context, iconAssetPath)
+        com.verse.explorer.app.ui.components.AssetIconCache.get(iconAssetPath)
     }
     val iconBitmap = packIconBitmap ?: assetBitmap
     Box(

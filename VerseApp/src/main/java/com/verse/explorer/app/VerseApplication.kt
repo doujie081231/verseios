@@ -81,6 +81,10 @@ class VerseApplication : Application(), ImageLoaderFactory {
         if (isCrashProcess()) return // 崩溃页进程：跳过数据库/JRE 等重初始化
         writeBootLog("Application.onCreate started")
         instance = this
+        // 共享 UI 层的资源读取入口：Android 从 assets 读取
+        com.verse.explorer.app.ui.VerseAssetProvider.loader = { path ->
+            runCatching { assets.open(path).use { it.readBytes() } }.getOrNull()
+        }
         // 主题/外观设置注入共享 UI 层：Android 端直接读 VersePersonalization
         VerseAppearanceProvider.current = object : VerseAppearance {
             override val darkMode: String get() = VersePersonalization.darkMode

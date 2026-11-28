@@ -29,7 +29,6 @@ import com.verse.explorer.app.ui.components.ModpackImportFlow
 import com.verse.explorer.app.ui.components.RoseLoader
 import com.verse.explorer.app.ui.components.UpdateDialog
 import com.verse.explorer.app.ui.theme.VerseColors
-import soup.compose.material.motion.animation.rememberSlideDistance
 
 
 @Composable

@@ -1,4 +1,4 @@
-package com.verse.explorer.app.ui
+﻿package com.verse.explorer.app.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -271,7 +271,7 @@ private fun VersionItem(
     }
     // 共享缓存：列表行滚出再滚回时不再重复解码 png
     val iconBitmap = remember(iconAssetPath) {
-        com.verse.explorer.app.ui.components.AssetIconCache.get(context, iconAssetPath)
+        com.verse.explorer.app.ui.components.AssetIconCache.get(iconAssetPath)
     }
 
     val isHorizon = com.verse.explorer.app.horizon.HorizonLauncher.isHorizonVersion(version.id)

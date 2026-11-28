@@ -1,4 +1,4 @@
-package com.verse.explorer.app.ui
+﻿package com.verse.explorer.app.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -129,7 +129,7 @@ private fun HorizonVersionCard(
 ) {
     val context = LocalContext.current
     val iconBitmap = remember {
-        AssetIconCache.get(context, "icons/version_icon_grass.png")
+        AssetIconCache.get("icons/version_icon_grass.png")
     }
     val iconBg = VerseColors.PcGreen.copy(alpha = 0.15f)
     val badgeColor = VerseColors.RustBlue

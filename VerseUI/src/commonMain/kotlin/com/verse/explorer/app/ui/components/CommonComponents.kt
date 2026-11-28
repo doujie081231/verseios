@@ -1,4 +1,4 @@
-package com.verse.explorer.app.ui.components
+﻿package com.verse.explorer.app.ui.components
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -22,17 +22,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import android.content.Context
-import android.graphics.BitmapFactory
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.verse.explorer.app.ui.theme.VerseColors
+import com.verse.explorer.app.ui.decodeImageBitmap
+import com.verse.explorer.app.ui.loadVerseAsset
 
 /**
  * 资源图标缓存：列表行滚动进出视口会反复组合，每次都从 assets 解码 PNG
@@ -42,15 +41,11 @@ import com.verse.explorer.app.ui.theme.VerseColors
 object AssetIconCache {
     private val cache = HashMap<String, ImageBitmap?>()
 
-    fun get(context: Context, assetPath: String): ImageBitmap? = synchronized(cache) {
+    fun get(assetPath: String): ImageBitmap? {
         if (cache.containsKey(assetPath)) return cache[assetPath]
-        val bitmap = runCatching {
-            context.assets.open(assetPath).use { stream ->
-                BitmapFactory.decodeStream(stream)?.asImageBitmap()
-            }
-        }.getOrNull()
+        val bitmap = loadVerseAsset(assetPath)?.let { decodeImageBitmap(it) }
         cache[assetPath] = bitmap
-        bitmap
+        return bitmap
     }
 }
 

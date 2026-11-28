@@ -1,4 +1,4 @@
-package com.verse.explorer.app.launch
+﻿package com.verse.explorer.app.launch
 
 import android.app.ActivityManager
 import android.content.Context
@@ -26,25 +26,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 
-data class LaunchStep(
-    val name: String,
-    val status: String,
-    val icon: String
-)
-
-enum class LaunchPhase {
-    IDLE, PREPARING, ACCOUNT_CHECK, VERSION_CHECK,
-    JAVA_CHECK, FILE_CHECK, BUILD_ARGS, LAUNCHING, FAILED
-}
-
-data class LaunchState(
-    val phase: LaunchPhase = LaunchPhase.IDLE,
-    val steps: List<LaunchStep> = emptyList(),
-    val currentStepIndex: Int = -1,
-    val message: String = "点击启动开始游戏",
-    val isLaunching: Boolean = false,
-    val errors: List<String> = emptyList()
-)
 
 /**
  * Vulkan 启动前对话框状态（仅当所选渲染器/图形后端需要 Vulkan 时出现）
