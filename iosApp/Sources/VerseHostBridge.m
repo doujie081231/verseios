@@ -66,21 +66,22 @@ static void verse_post_event(NSDictionary *info) {
 
 - (void)handleRequest:(NSNotification *)notification {
     NSMutableDictionary *info = (NSMutableDictionary *)notification.userInfo;
+    NSMutableDictionary *response = info[@"response"];
     NSString *action = info[@"action"];
     if (![action isKindOfClass:NSString.class]) {
         return;
     }
 
     if ([action isEqualToString:@"settings.load"]) {
-        [self handleSettingsLoad:info];
+        [self handleSettingsLoad:info response:response];
     } else if ([action isEqualToString:@"settings.save"]) {
-        [self handleSettingsSave:info];
+        [self handleSettingsSave:info response:response];
     } else if ([action isEqualToString:@"settings.renderers"]) {
-        [self handleRendererOptions:info];
+        [self handleRendererOptions:info response:response];
     } else if ([action isEqualToString:@"settings.java"]) {
-        [self handleJavaRuntimes:info];
+        [self handleJavaRuntimes:info response:response];
     } else if ([action isEqualToString:@"accounts.list"]) {
-        [self handleAccountsList:info];
+        [self handleAccountsList:info response:response];
     } else if ([action isEqualToString:@"accounts.createOffline"]) {
         [self handleCreateOffline:info];
     } else if ([action isEqualToString:@"accounts.select"]) {
@@ -92,7 +93,7 @@ static void verse_post_event(NSDictionary *info) {
             [self handleMicrosoftLogin];
         });
     } else if ([action isEqualToString:@"lan.info"]) {
-        [self handleLanInfo:info];
+        [self handleLanInfo:info response:response];
     } else if ([action isEqualToString:@"lan.multiplayer.set"]) {
         [NSUserDefaults.standardUserDefaults setBool:[info[@"enabled"] boolValue]
                                               forKey:@"verse.multiplayerEnabled"];
@@ -122,7 +123,7 @@ static void verse_post_event(NSDictionary *info) {
 
 #pragma mark - 设置
 
-- (void)handleSettingsLoad:(NSMutableDictionary *)info {
+- (void)handleSettingsLoad:(NSDictionary *)info response:(NSMutableDictionary *)response {
     NSMutableDictionary *result = [NSMutableDictionary dictionary];
     result[@"memoryMb"] = @(getPrefInt(@"java.allocated_memory"));
     result[@"resolutionPercent"] = @(getPrefInt(@"video.resolution"));
@@ -132,10 +133,10 @@ static void verse_post_event(NSDictionary *info) {
     result[@"debugLogging"] = @(getPrefBool(@"general.debug_logging"));
     result[@"gestureMouse"] = @(getPrefBool(@"control.gesture_mouse"));
     result[@"gyroscope"] = @(getPrefBool(@"control.gyroscope_enable"));
-    info[@"result"] = result;
+    response[@"result"] = result;
 }
 
-- (void)handleSettingsSave:(NSMutableDictionary *)info {
+- (void)handleSettingsSave:(NSDictionary *)info response:(NSMutableDictionary *)response {
     if (info[@"memoryMb"] != nil) {
         setPrefInt(@"java.allocated_memory", [info[@"memoryMb"] integerValue]);
     }
@@ -160,10 +161,10 @@ static void verse_post_event(NSDictionary *info) {
     if (info[@"gyroscope"] != nil) {
         setPrefBool(@"control.gyroscope_enable", [info[@"gyroscope"] boolValue]);
     }
-    info[@"result"] = @YES;
+    response[@"result"] = @YES;
 }
 
-- (void)handleRendererOptions:(NSMutableDictionary *)info {
+- (void)handleRendererOptions:(NSDictionary *)info response:(NSMutableDictionary *)response {
     NSArray *keys = getRendererKeys(NO);
     NSArray *labels = @[
         localize(@"preference.title.renderer.debug.auto", nil),
@@ -178,10 +179,10 @@ static void verse_post_event(NSDictionary *info) {
         NSString *label = i < labels.count ? labels[i] : key;
         [options addObject:@{@"id": key, @"label": label}];
     }
-    info[@"result"] = options;
+    response[@"result"] = options;
 }
 
-- (void)handleJavaRuntimes:(NSMutableDictionary *)info {
+- (void)handleJavaRuntimes:(NSDictionary *)info response:(NSMutableDictionary *)response {
     NSDictionary *homes = getPrefObject(@"java.java_homes");
     NSMutableArray *options = [NSMutableArray array];
     NSMutableArray *versions = [NSMutableArray array];
@@ -196,7 +197,7 @@ static void verse_post_event(NSDictionary *info) {
     for (NSString *version in versions) {
         [options addObject:@{@"id": version, @"label": [NSString stringWithFormat:@"Java %@", version]}];
     }
-    info[@"result"] = options;
+    response[@"result"] = options;
 }
 
 #pragma mark - 账户
@@ -219,7 +220,7 @@ static void verse_post_event(NSDictionary *info) {
     return jsonFiles;
 }
 
-- (void)handleAccountsList:(NSMutableDictionary *)info {
+- (void)handleAccountsList:(NSDictionary *)info response:(NSMutableDictionary *)response {
     NSString *selected = getPrefObject(@"internal.selected_account");
     NSMutableArray *accounts = [NSMutableArray array];
     for (NSString *file in [self accountFiles]) {
@@ -242,7 +243,7 @@ static void verse_post_event(NSDictionary *info) {
             @"selected": @([username isEqualToString:selected])
         }];
     }
-    info[@"result"] = accounts;
+    response[@"result"] = accounts;
 }
 
 - (void)handleCreateOffline:(NSMutableDictionary *)info {
@@ -373,9 +374,9 @@ static void verse_post_event(NSDictionary *info) {
 
 #pragma mark - 联机
 
-- (void)handleLanInfo:(NSMutableDictionary *)info {
-    info[@"multiplayer"] = @([NSUserDefaults.standardUserDefaults boolForKey:@"verse.multiplayerEnabled"]);
-    info[@"result"] = [self localIPv4Addresses];
+- (void)handleLanInfo:(NSDictionary *)info response:(NSMutableDictionary *)response {
+    response[@"multiplayer"] = @([NSUserDefaults.standardUserDefaults boolForKey:@"verse.multiplayerEnabled"]);
+    response[@"result"] = [self localIPv4Addresses];
 }
 
 - (NSArray<NSString *> *)localIPv4Addresses {

@@ -6,6 +6,8 @@ import com.verse.explorer.app.ui.host.VerseEngineSettings
 import com.verse.explorer.app.ui.host.VerseEngineSettingsService
 import com.verse.explorer.app.ui.host.VerseLanService
 import com.verse.explorer.app.ui.host.VerseTransferService
+import platform.Foundation.NSArray
+import platform.Foundation.NSDictionary
 import platform.Foundation.NSMutableDictionary
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSNumber
@@ -15,24 +17,42 @@ import platform.Foundation.NSUserDefaults
 /**
  * iOS 宿主服务：通过通知与 App 内的 ObjC 桥（VerseHostBridge / VerseTransferBridge）通信，
  * 共享 UI 只依赖 [com.verse.explorer.app.ui.host] 下的接口，不需要 cinterop。
+ *
+ * 同步请求/响应：Kotlin 侧创建一个 NSMutableDictionary 作为响应容器，放进通知的 userInfo；
+ * 原生层在通知回调里直接写入该容器（通知在主线程同步派发），返回后即可读取。
  */
-
 private const val HOST_REQUEST = "VerseHostRequest"
 private const val HOST_EVENT = "VerseHostEvent"
 
-private fun hostRequest(action: String, vararg params: Pair<String, Any?>): Map<Any?, Any?> {
-    val userInfo = NSMutableDictionary()
-    userInfo.setObject(action, forKey = "action")
+private fun hostRequest(action: String, vararg params: Pair<String, Any?>): NSMutableDictionary {
+    val response = NSMutableDictionary()
+    val userInfo = mutableMapOf<Any?, Any?>("action" to action, "response" to response)
     params.forEach { (key, value) ->
         if (value != null) {
-            userInfo.setObject(value, forKey = key)
+            userInfo[key] = value
         }
     }
     NSNotificationCenter.defaultCenter.postNotificationName(HOST_REQUEST, null, userInfo)
-    return userInfo
+    return response
 }
 
-/** 原生层异步事件的统一分发：按 action 过滤，回调在主线程执行 */
+private fun NSDictionary.intValue(key: String, fallback: Int): Int =
+    (objectForKey(key) as? NSNumber)?.intValue ?: fallback
+
+private fun NSDictionary.boolValue(key: String, fallback: Boolean): Boolean =
+    (objectForKey(key) as? NSNumber)?.boolValue ?: fallback
+
+private fun NSDictionary.stringValue(key: String): String? = objectForKey(key) as? String
+
+private fun NSArray.toAnyList(): List<Any?> =
+    (0 until count.toInt()).map { objectAtIndex(it.toULong()) }
+
+private fun NSDictionary.option(): Pair<String, String>? {
+    val id = stringValue("id") ?: return null
+    return id to (stringValue("label") ?: id)
+}
+
+/** 原生层异步事件的统一分发：回调在主线程执行 */
 private object HostEvents {
     private val listeners = mutableListOf<(Map<Any?, Any?>) -> Unit>()
     private var installed = false
@@ -72,34 +92,28 @@ private object HostEvents {
     }
 }
 
-private fun Map<Any?, Any?>.number(key: String, fallback: Int): Int =
-    (this[key] as? NSNumber)?.intValue?.toInt() ?: fallback
-
 private fun Map<Any?, Any?>.flag(key: String, fallback: Boolean): Boolean =
     (this[key] as? NSNumber)?.boolValue ?: fallback
 
 private fun Map<Any?, Any?>.text(key: String, fallback: String = ""): String =
     this[key] as? String ?: fallback
 
-private fun List<*>.toOptions(): List<Pair<String, String>> = mapNotNull { entry ->
-    val map = entry as? Map<*, *> ?: return@mapNotNull null
-    val id = map["id"] as? String ?: return@mapNotNull null
-    val label = map["label"] as? String ?: id
-    id to label
-}
+private fun Map<Any?, Any?>.progress(): Float =
+    (this["progress"] as? NSNumber)?.floatValue ?: -1f
 
 internal class IosAccountService : VerseAccountService {
     override fun list(): List<VerseAccountUi> {
-        val result = hostRequest("accounts.list")["result"] as? List<*> ?: return emptyList()
-        return result.mapNotNull { entry ->
-            val map = entry as? Map<*, *> ?: return@mapNotNull null
-            val id = map["id"] as? String ?: return@mapNotNull null
+        val array = hostRequest("accounts.list").objectForKey("result") as? NSArray
+            ?: return emptyList()
+        return array.toAnyList().mapNotNull { entry ->
+            val map = entry as? NSDictionary ?: return@mapNotNull null
+            val id = map.stringValue("id") ?: return@mapNotNull null
             VerseAccountUi(
                 id = id,
-                username = map["username"] as? String ?: return@mapNotNull null,
-                type = map["type"] as? String ?: "offline",
-                detail = map["detail"] as? String ?: "",
-                selected = (map["selected"] as? NSNumber)?.boolValue ?: false
+                username = map.stringValue("username") ?: return@mapNotNull null,
+                type = map.stringValue("type") ?: "offline",
+                detail = map.stringValue("detail") ?: "",
+                selected = map.boolValue("selected", false)
             )
         }
     }
@@ -132,18 +146,17 @@ internal class IosAccountService : VerseAccountService {
 
 internal class IosEngineSettingsService : VerseEngineSettingsService {
     override fun load(): VerseEngineSettings {
-        val result = hostRequest("settings.load")["result"] as? Map<*, *> ?: return defaultSettings()
-        @Suppress("UNCHECKED_CAST")
-        val map = result as Map<Any?, Any?>
+        val result = hostRequest("settings.load").objectForKey("result") as? NSDictionary
+            ?: return defaultSettings()
         return VerseEngineSettings(
-            memoryMb = map.number("memoryMb", 1024),
-            resolutionPercent = map.number("resolutionPercent", 100).coerceIn(25, 150),
-            renderer = map.text("renderer", "auto").ifBlank { "auto" },
-            maxFramerate = map.flag("maxFramerate", true),
-            performanceHud = map.flag("performanceHud", false),
-            debugLogging = map.flag("debugLogging", false),
-            gestureMouse = map.flag("gestureMouse", true),
-            gyroscope = map.flag("gyroscope", false)
+            memoryMb = result.intValue("memoryMb", 1024),
+            resolutionPercent = result.intValue("resolutionPercent", 100).coerceIn(25, 150),
+            renderer = result.stringValue("renderer")?.ifBlank { "auto" } ?: "auto",
+            maxFramerate = result.boolValue("maxFramerate", true),
+            performanceHud = result.boolValue("performanceHud", false),
+            debugLogging = result.boolValue("debugLogging", false),
+            gestureMouse = result.boolValue("gestureMouse", true),
+            gyroscope = result.boolValue("gyroscope", false)
         )
     }
 
@@ -162,13 +175,15 @@ internal class IosEngineSettingsService : VerseEngineSettingsService {
     }
 
     override fun rendererOptions(): List<Pair<String, String>> {
-        val result = hostRequest("settings.renderers")["result"] as? List<*> ?: return emptyList()
-        return result.toOptions()
+        val array = hostRequest("settings.renderers").objectForKey("result") as? NSArray
+            ?: return emptyList()
+        return array.toAnyList().mapNotNull { (it as? NSDictionary)?.option() }
     }
 
     override fun javaRuntimes(): List<Pair<String, String>> {
-        val result = hostRequest("settings.java")["result"] as? List<*> ?: return emptyList()
-        return result.toOptions()
+        val array = hostRequest("settings.java").objectForKey("result") as? NSArray
+            ?: return emptyList()
+        return array.toAnyList().mapNotNull { (it as? NSDictionary)?.option() }
     }
 
     override fun memoryRangeMb(): IntRange = 512..4096
@@ -180,13 +195,13 @@ internal class IosEngineSettingsService : VerseEngineSettingsService {
 
 internal class IosLanService : VerseLanService {
     override fun localIps(): List<String> {
-        val result = hostRequest("lan.info")["result"] as? List<*> ?: return emptyList()
-        return result.mapNotNull { it as? String }
+        val array = hostRequest("lan.info").objectForKey("result") as? NSArray ?: return emptyList()
+        return array.toAnyList().mapNotNull { it as? String }
     }
 
     override fun isMultiplayerEnabled(): Boolean {
-        val info = hostRequest("lan.info")
-        return (info["multiplayer"] as? NSNumber)?.boolValue ?: false
+        val response = hostRequest("lan.info")
+        return (response.objectForKey("multiplayer") as? NSNumber)?.boolValue ?: false
     }
 
     override fun setMultiplayerEnabled(enabled: Boolean) {
@@ -220,11 +235,9 @@ internal class IosTransferService : VerseTransferService {
                 var lastProgress = 0f
                 lateinit var wrapper: (Map<Any?, Any?>) -> Unit
                 wrapper = { event ->
-                    if (event["action"] != "transfer.send.state") {
-                        // 忽略其它事件
-                    } else {
+                    if (event["action"] == "transfer.send.state") {
                         val status = event.text("status")
-                        val progress = (event["progress"] as? NSNumber)?.floatValue ?: -1f
+                        val progress = event.progress()
                         when {
                             event.flag("done", false) -> {
                                 HostEvents.remove(wrapper)
@@ -277,10 +290,8 @@ internal class IosTransferService : VerseTransferService {
         var lastProgress = 0f
         lateinit var wrapper: (Map<Any?, Any?>) -> Unit
         wrapper = { event ->
-            if (event["action"] != "transfer.receive.state") {
-                // 忽略其它事件
-            } else {
-                val progress = (event["progress"] as? NSNumber)?.floatValue ?: -1f
+            if (event["action"] == "transfer.receive.state") {
+                val progress = event.progress()
                 if (event.flag("done", false) || event.text("error").isNotBlank()) {
                     HostEvents.remove(wrapper)
                     if (event.flag("done", false)) {
