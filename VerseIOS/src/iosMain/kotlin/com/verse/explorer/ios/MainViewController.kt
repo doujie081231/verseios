@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -21,6 +22,14 @@ import com.verse.explorer.app.ui.home.VerseKeyValueStore
 import com.verse.explorer.app.ui.home.VerseStorageProvider
 import com.verse.explorer.app.ui.resources.DownloadPageFrame
 import com.verse.explorer.app.ui.resources.ResourceCenterScreen
+import com.verse.explorer.app.ui.resources.VersionListItemUi
+import com.verse.explorer.app.ui.resources.VersionsList
+import com.verse.explorer.app.ui.resources.VersionsPageKind
+import com.verse.explorer.shared.version.CategorizedVersions
+import com.verse.explorer.shared.version.RemoteVersion
+import com.verse.explorer.shared.version.VersionManifest
+import com.verse.explorer.shared.version.VersionManifestRepository
+import kotlinx.coroutines.CancellationException
 import com.verse.explorer.app.ui.theme.VerseColors
 import com.verse.explorer.app.ui.theme.VerseExplorerTheme
 import com.verse.explorer.cardgrid.state.rememberCardGridState
@@ -83,21 +92,84 @@ private fun IosResourceCenter() {
 @Composable
 private fun IosDownloadPage() {
     var tab by rememberSaveable { mutableIntStateOf(0) }
+    var manifest by remember { mutableStateOf<VersionManifest?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var reloadKey by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(reloadKey) {
+        loading = true
+        error = null
+        try {
+            manifest = VersionManifestRepository.fetch(forceRefresh = reloadKey > 0)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            error = "获取版本列表失败: ${e.message}"
+        } finally {
+            loading = false
+        }
+    }
+
+    val categorized = remember(manifest) {
+        manifest?.let { VersionManifestRepository.categorize(it) }
+    }
+    val items = remember(categorized, tab) { categorized.toItems(tab) }
+
     DownloadPageFrame(
-        sourceLabel = "未配置",
-        count = 0,
+        sourceLabel = "BMCLAPI 镜像",
+        count = items.size,
         selectedTab = tab,
-        onSelectTab = { tab = it }
+        onSelectTab = { tab = it },
+        loading = loading
     ) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text(
-                text = "iOS 端版本下载尚未接入",
-                fontSize = 12.sp,
-                color = VerseColors.PcTextMuted
+        if (tab == 5) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("Rust 版在 iOS 端暂不可用", fontSize = 12.sp, color = VerseColors.PcTextMuted)
+            }
+        } else {
+            VersionsList(
+                items = items,
+                installedTab = tab == 4,
+                loading = loading,
+                error = error,
+                sourceLabel = "BMCLAPI 镜像",
+                onRetry = { reloadKey++ },
+                onItemClick = {},
+                onDelete = {},
+                emptyText = if (tab == 4) "暂无已安装版本" else "暂无可下载版本"
             )
         }
     }
 }
+
+/** 分类结果按页签映射为共享列表行 */
+private fun CategorizedVersions?.toItems(tab: Int): List<VersionListItemUi> {
+    val categorized = this ?: return emptyList()
+    return when (tab) {
+        0 -> categorized.release.map { it.toUiItem(VersionsPageKind.RELEASE, "正式版") }
+        1 -> categorized.snapshot.map { it.toUiItem(VersionsPageKind.SNAPSHOT, "快照") }
+        2 -> categorized.special.map { it.toUiItem(VersionsPageKind.SPECIAL, "愚人节") }
+        3 -> categorized.old.map {
+            it.toUiItem(
+                VersionsPageKind.OLD,
+                if (it.type == "old_beta") "Old Beta" else "Old Alpha"
+            )
+        }
+        else -> emptyList()
+    }
+}
+
+private fun RemoteVersion.toUiItem(kind: VersionsPageKind, badge: String): VersionListItemUi =
+    VersionListItemUi(
+        id = id,
+        displayName = id,
+        kind = kind,
+        badgeLabel = badge,
+        meta = releaseTime.take(10),
+        installed = false,
+        rust = false
+    )
 
 /** NSUserDefaults 键值存储：统一加前缀，避免与系统其它键冲突 */
 private class UserDefaultsKeyValueStore : VerseKeyValueStore {

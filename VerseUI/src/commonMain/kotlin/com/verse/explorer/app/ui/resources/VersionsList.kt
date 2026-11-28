@@ -78,6 +78,7 @@ fun VersionsList(
     onRetry: () -> Unit,
     onItemClick: (VersionListItemUi) -> Unit,
     onDelete: (VersionListItemUi) -> Unit,
+    emptyText: String? = null,
     modifier: Modifier = Modifier
 ) {
     when {
@@ -125,25 +126,31 @@ fun VersionsList(
             }
         }
         else -> {
-            LazyColumn(
-                verticalArrangement = Arrangement.spacedBy(3.dp),
-                modifier = modifier.fillMaxSize(),
-                // 稳定 key + contentType：切换「正式版/快照版」等页签时复用行实例，
-                // 避免整列表重建导致的一次性大批量组合
-                contentPadding = PaddingValues(bottom = 12.dp)
-            ) {
-                itemsIndexed(
-                    items = items,
-                    key = { _, it -> it.id },
-                    contentType = { _, _ -> "version" }
-                ) { index, item ->
-                    Box(modifier = Modifier.verseItemAppear(index)) {
-                        VersionListRow(
-                            item = item,
-                            installedTab = installedTab,
-                            onClick = { onItemClick(item) },
-                            onDelete = { onDelete(item) }
-                        )
+            if (items.isEmpty() && emptyText != null) {
+                Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(text = emptyText, color = VerseColors.PcTextMuted, fontSize = 12.sp)
+                }
+            } else {
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    modifier = modifier.fillMaxSize(),
+                    // 稳定 key + contentType：切换「正式版/快照版」等页签时复用行实例，
+                    // 避免整列表重建导致的一次性大批量组合
+                    contentPadding = PaddingValues(bottom = 12.dp)
+                ) {
+                    itemsIndexed(
+                        items = items,
+                        key = { _, it -> it.id },
+                        contentType = { _, _ -> "version" }
+                    ) { index, item ->
+                        Box(modifier = Modifier.verseItemAppear(index)) {
+                            VersionListRow(
+                                item = item,
+                                installedTab = installedTab,
+                                onClick = { onItemClick(item) },
+                                onDelete = { onDelete(item) }
+                            )
+                        }
                     }
                 }
             }
