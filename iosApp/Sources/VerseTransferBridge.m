@@ -10,6 +10,8 @@
 #import <unistd.h>
 #import <fcntl.h>
 #import <errno.h>
+#import <string.h>
+#import <stdlib.h>
 
 static NSString *const kVerseHostRequest = @"VerseHostRequest";
 static NSString *const kVerseHostEvent = @"VerseHostEvent";

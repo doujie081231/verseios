@@ -335,7 +335,8 @@ static void verse_post_event(NSDictionary *info) {
                 queryItems[item.name] = item.value ?: @"";
             }
         }
-        if (queryItems[@"code"].length == 0) {
+        NSString *authCode = queryItems[@"code"];
+        if (authCode.length == 0) {
             NSString *message = queryItems[@"error_description"] ?: @"未获取到授权码";
             verse_post_event(@{
                 @"action": @"accounts.changed",
@@ -344,7 +345,7 @@ static void verse_post_event(NSDictionary *info) {
             });
             return;
         }
-        [[[MicrosoftAuthenticator alloc] initWithInput:queryItems[@"code"]] loginWithCallback:^(id status, BOOL success) {
+        [[[MicrosoftAuthenticator alloc] initWithInput:authCode] loginWithCallback:^(id status, BOOL success) {
             NSString *username = nil;
             if ([status isKindOfClass:NSString.class] && success) {
                 username = status;
