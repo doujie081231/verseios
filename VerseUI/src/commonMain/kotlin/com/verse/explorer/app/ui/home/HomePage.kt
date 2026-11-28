@@ -7,17 +7,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -66,9 +60,9 @@ fun HomePageContent(
     // 结果是「内容高 → 边界变高 → 内容更高」，主页就被撑得能一直往下滑。
     var viewportHeightPx by remember { mutableStateOf(0f) }
     // 忽略刘海/全屏时状态栏隐藏，系统内边距会归零导致内容贴到屏幕顶端；
-    // 这里保留最小顶部留白，使全屏开关前后主页顶部的间距保持一致
-    val safeTop = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
-    val topPadding = if (safeTop < 24.dp) 24.dp else safeTop
+    // 这里固定最小顶部留白，保证全屏开关前后主页顶部的间距一致。
+    // 注意：共享层不读 WindowInsets（iOS 上 systemBars/ime 未实现会抛 IrLinkageError）。
+    val topPadding = 24.dp
 
     val density = LocalDensity.current
     val topPaddingPx = with(density) { topPadding.toPx() }
@@ -80,12 +74,7 @@ fun HomePageContent(
     val canScroll = gridViewportPx > 0f && gridState.gridHeightPx() > gridViewportPx + 1f
 
     Box(
-        modifier = modifier
-            .fillMaxSize()
-            // 横屏刘海/手势条避让：左右与底部交给系统安全区，顶部按最小留白单独处理
-            .windowInsetsPadding(
-                WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
-            )
+        modifier = modifier.fillMaxSize()
     ) {
         Column(
             modifier = Modifier
