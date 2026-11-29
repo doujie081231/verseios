@@ -642,6 +642,7 @@ private fun IosResourceDetail(summary: ModListItemUi, projectType: String, onBac
                         popupState = "下载失败"
                     }
                 }
+                }
             }
         }
     )
