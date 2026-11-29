@@ -4,6 +4,9 @@ import com.verse.explorer.app.ui.host.VerseAccountService
 import com.verse.explorer.app.ui.host.VerseAccountUi
 import com.verse.explorer.app.ui.host.VerseEngineSettings
 import com.verse.explorer.app.ui.host.VerseEngineSettingsService
+import com.verse.explorer.app.ui.host.VerseInstalledVersionProvider
+import com.verse.explorer.app.ui.host.VerseInstalledVersionService
+import com.verse.explorer.app.ui.host.VerseInstalledVersionUi
 import com.verse.explorer.app.ui.host.VerseLanService
 import com.verse.explorer.app.ui.host.VerseSkinProvider
 import com.verse.explorer.app.ui.host.VerseSkinService
@@ -15,10 +18,20 @@ import com.verse.explorer.app.ui.host.VerseTunnelProvider
 import com.verse.explorer.app.ui.host.VerseTunnelService
 import com.verse.explorer.app.ui.host.VerseTunnelState
 import com.verse.explorer.app.ui.openExternalUrl
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.toKString
+import platform.Foundation.NSData
+import platform.Foundation.NSFileManager
+import platform.Foundation.NSFileSize
+import platform.Foundation.NSJSONSerialization
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSNumber
 import platform.Foundation.NSOperationQueue
 import platform.Foundation.NSUserDefaults
+import platform.posix.getenv
+
+/** 当前启动版本在 NSUserDefaults 中的键（与共享层 VerseStorageProvider 的 "verse." 前缀配合） */
+internal const val CURRENT_VERSION_KEY = "engine.currentVersion"
 
 /**
  * iOS 宿主服务：通过通知与 App 内的 ObjC 桥（VerseHostBridge / VerseTransferBridge）通信，
@@ -111,7 +124,8 @@ internal class IosAccountService : VerseAccountService {
                 username = parts[1],
                 type = parts[2],
                 detail = parts[3],
-                selected = parts[4] == "1"
+                selected = parts[4] == "1",
+                uuid = parts.getOrNull(5).orEmpty()
             )
         }
     }
@@ -337,9 +351,117 @@ internal class IosTransferService : VerseTransferService {
     }
 }
 
+/**
+ * 已安装版本：扫描 Amethyst 实例目录 versions/<id>/<id>.json，
+ * 再补上整合包 profile（custom_gamedir），与 Android 端的版本列表语义对齐。
+ */
+@OptIn(ExperimentalForeignApi::class)
+internal class IosInstalledVersionService : VerseInstalledVersionService {
+    override fun list(): List<VerseInstalledVersionUi> {
+        val gameDir = getenv("GAME_DIR")?.toKString() ?: return emptyList()
+        val fm = NSFileManager.defaultManager
+        val versionsDir = "$gameDir/versions"
+        val current = defaults.stringForKey("verse.$CURRENT_VERSION_KEY") ?: ""
+        val result = mutableListOf<VerseInstalledVersionUi>()
+
+        val names = (fm.contentsOfDirectoryAtPath(versionsDir, null) as? List<*>)
+            ?.filterIsInstance<String>()
+            .orEmpty()
+        for (name in names) {
+            if (name == "(Default)") continue
+            val jsonPath = "$versionsDir/$name/$name.json"
+            if (!fm.fileExistsAtPath(jsonPath)) continue
+            val json = readJson(jsonPath)
+            val jarPath = "$versionsDir/$name/$name.jar"
+            val jarExists = fm.fileExistsAtPath(jarPath)
+            val jarSize = if (jarExists) {
+                (fm.attributesOfItemAtPath(jarPath, null)?.get(NSFileSize) as? NSNumber)?.longLongValue ?: 0L
+            } else {
+                0L
+            }
+            result += VerseInstalledVersionUi(
+                id = name,
+                displayName = name,
+                kind = when (json?.get("type") as? String) {
+                    "snapshot" -> "snapshot"
+                    "old_alpha", "old_beta" -> "old"
+                    else -> "release"
+                },
+                loader = detectLoader(name),
+                baseVersion = json?.get("inheritsFrom") as? String,
+                isModpack = false,
+                info = if (jarExists) formatSize(jarSize) else "缺少客户端 jar，需重新安装",
+                selected = name == current
+            )
+        }
+
+        // 整合包：profile 的 gameDir 指向 custom_gamedir，按 profile 启动
+        runCatching { VerseEngineBridge.modpackProfiles() }.getOrDefault(emptyList()).forEach { name ->
+            result += VerseInstalledVersionUi(
+                id = "profile:$name",
+                displayName = name,
+                isModpack = true,
+                info = "整合包实例",
+                selected = current == "profile:$name"
+            )
+        }
+
+        return result.sortedWith(compareByDescending<VerseInstalledVersionUi> { it.selected }
+            .thenByDescending { it.id })
+    }
+
+    override fun select(id: String) {
+        defaults.setObject(id, forKey = "verse.$CURRENT_VERSION_KEY")
+    }
+
+    override fun launch(id: String) {
+        if (id.startsWith("profile:")) {
+            VerseEngineBridge.launchProfile(id.removePrefix("profile:"))
+        } else {
+            VerseEngineBridge.launch(id)
+        }
+    }
+
+    override fun delete(id: String) {
+        if (id.startsWith("profile:")) return
+        val gameDir = getenv("GAME_DIR")?.toKString() ?: return
+        NSFileManager.defaultManager.removeItemAtPath("$gameDir/versions/$id", null)
+        if (defaults.stringForKey("verse.$CURRENT_VERSION_KEY") == id) {
+            defaults.removeObjectForKey("verse.$CURRENT_VERSION_KEY")
+        }
+    }
+
+    private fun detectLoader(id: String): String? {
+        val lower = id.lowercase()
+        return when {
+            lower.contains("fabric") -> "Fabric"
+            lower.contains("quilt") -> "Quilt"
+            lower.contains("neoforge") -> "NeoForge"
+            lower.contains("forge") -> "Forge"
+            lower.contains("optifine") -> "OptiFine"
+            else -> null
+        }
+    }
+
+    private fun readJson(path: String): Map<*, *>? {
+        val data = NSData.dataWithContentsOfFile(path) ?: return null
+        return runCatching {
+            NSJSONSerialization.JSONObjectWithData(data, 0uL, null) as? Map<*, *>
+        }.getOrNull()
+    }
+
+    private fun formatSize(bytes: Long): String {
+        if (bytes <= 0L) return "已安装"
+        val tenthsOfMb = bytes * 10 / (1024L * 1024L)
+        if (tenthsOfMb <= 0L) return "已安装"
+        return "客户端 ${tenthsOfMb / 10}.${tenthsOfMb % 10} MB"
+    }
+}
+
 /** 启动时注入所有宿主服务，供共享页面使用 */
 internal fun installIosHostServices() {
     com.verse.explorer.app.ui.host.VerseAccountProvider.service = IosAccountService()
+    VerseInstalledVersionProvider.service = IosInstalledVersionService()
     com.verse.explorer.app.ui.host.VerseEngineSettingsProvider.service = IosEngineSettingsService()
     com.verse.explorer.app.ui.host.VerseLanProvider.service = IosLanService()
     com.verse.explorer.app.ui.host.VerseTransferProvider.service = IosTransferService()

@@ -241,8 +241,11 @@ static void verse_post_event(NSDictionary *info) {
             detail = @"演示账户";
         }
         BOOL isSelected = [username isEqualToString:selected];
-        [lines addObject:[NSString stringWithFormat:@"%@\t%@\t%@\t%@\t%d",
-                          file, username, type, detail, isSelected ? 1 : 0]];
+        // 第 6 列：账户 UUID（正版账户用于加载皮肤头像/预览，离线账户为空）
+        NSString *uuid = data[@"uuid"] ?: data[@"profileId"] ?: @"";
+        [lines addObject:[NSString stringWithFormat:@"%@\t%@\t%@\t%@\t%d\t%@",
+                          file, username, type, detail, isSelected ? 1 : 0,
+                          [uuid isKindOfClass:NSString.class] ? uuid : @""]];
     }
     [NSUserDefaults.standardUserDefaults setObject:[lines componentsJoinedByString:@"\n"]
                                            forKey:@"verse.accounts.list"];

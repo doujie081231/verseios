@@ -32,6 +32,9 @@ targets:
       - path: ../third_party/Amethyst-iOS/Natives/external/AFNetworking/UIKit+AFNetworking
       - path: ../third_party/Amethyst-iOS/Natives/external/DBNumberedSlider/Classes
       - path: ../third_party/Amethyst-iOS/Natives/external/NRFileManager
+      # iOS 26+ JIT：StikDebug 需要 Universal JIT 脚本（base64 通过 stikjit URL 传递）
+      - path: ../third_party/Amethyst-iOS/Natives/resources/UniversalJIT26.js
+      - path: ../third_party/Amethyst-iOS/Natives/resources/UniversalJIT26Extension.js
       # 只编译源码，避免 README/LICENSE 等文档被当作资源重复拷贝
       - path: ../third_party/Amethyst-iOS/Natives/external/fishhook/fishhook.c
       - path: ../third_party/Amethyst-iOS/Natives/external/ballpa1n/HostManager.c

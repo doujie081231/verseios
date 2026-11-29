@@ -37,7 +37,11 @@ import com.verse.explorer.app.ui.Screen
 import com.verse.explorer.app.ui.components.PcFilterSelect
 import com.verse.explorer.app.ui.VersePlatformServices
 import com.verse.explorer.app.ui.decodeImageBitmap
-import com.verse.explorer.app.ui.home.EngineLaunchOverlay
+import com.verse.explorer.app.launch.LaunchPhase
+import com.verse.explorer.app.launch.LaunchState
+import com.verse.explorer.app.launch.LaunchStep
+import com.verse.explorer.app.ui.components.PcLaunchOverlay
+import com.verse.explorer.app.ui.host.InstalledVersionsPage
 import com.verse.explorer.app.ui.home.HomeHubState
 import com.verse.explorer.app.ui.home.HomeVersionActions
 import com.verse.explorer.app.ui.home.HomeVersionCardState
@@ -126,7 +130,7 @@ import platform.UIKit.UIPasteboard
 import platform.UIKit.UIViewController
 
 /** 当前选择的版本在 NSUserDefaults 里的键（共享层只认这个键名） */
-private const val CURRENT_VERSION_KEY = "engine.currentVersion"
+
 
 /** 版本设置伪路由：不属于一级页签，返回时回到主页 */
 private const val VERSION_SETTINGS_ROUTE = "version_settings"
@@ -173,6 +177,9 @@ private fun VerseIOSRoot() {
     var engineState by remember { mutableStateOf("") }
     var engineMessage by remember { mutableStateOf<String?>(null) }
     var engineProgress by remember { mutableStateOf(0f) }
+    // 记录最近一次启动/安装动作，供启动失败弹窗里的「重试」使用
+    var lastEngineTarget by remember { mutableStateOf<String?>(null) }
+    var lastEngineAction by remember { mutableStateOf("launch") }
     // 安装完成计数：用于刷新「已安装」页签与主页启动卡
     var installTick by remember { mutableStateOf(0) }
     // 启动即预热版本清单：首次进入资源中心直接命中缓存，避免冷启动请求失败
@@ -189,6 +196,16 @@ private fun VerseIOSRoot() {
             engineState = state
             engineMessage = info["message"] as? String
             engineProgress = (info["progress"] as? NSNumber)?.floatValue ?: engineProgress
+            // 原生层在 preparing 里带上目标版本/profile，供失败重试
+            if (state == "preparing") {
+                val versionId = info["versionId"] as? String
+                val profile = info["profile"] as? String
+                val isLaunch = (info["launch"] as? NSNumber)?.boolValue ?: true
+                if (!versionId.isNullOrBlank()) {
+                    lastEngineTarget = if (profile.isNullOrBlank()) versionId else "profile:$profile"
+                    lastEngineAction = if (isLaunch) "launch" else "install"
+                }
+            }
             if (state == "installed") {
                 // 已安装完成：遮罩先保留，由下方 LaunchedEffect 延迟收起，
                 // 避免「准备一下就闪退消失」的观感
@@ -214,16 +231,10 @@ private fun VerseIOSRoot() {
         } ?: VerseEngineBridge.firstInstalledVersion()
     }
 
-    // 结束态（安装完成 / 安装失败）短暂停留后收起遮罩，
-    // 让用户能看到结果，而不是弹窗一闪就消失
+    // 「安装完成」短暂停留后自动收起；失败则保留弹窗，由用户选择重试/关闭
     LaunchedEffect(engineState, engineLaunching) {
-        if (!engineLaunching) return@LaunchedEffect
-        val stayMillis = when (engineState) {
-            "installed" -> 1200L
-            "error" -> 2500L
-            else -> return@LaunchedEffect
-        }
-        delay(stayMillis)
+        if (!engineLaunching || engineState != "installed") return@LaunchedEffect
+        delay(1200)
         engineState = ""
         engineLaunching = false
     }
@@ -243,6 +254,8 @@ private fun VerseIOSRoot() {
     // 统一启动入口：普通版本直接启动，整合包按 profile 启动
     fun launchTarget(target: String) {
         if (engineLaunching) return
+        lastEngineTarget = target
+        lastEngineAction = "launch"
         engineState = ""
         engineMessage = null
         engineProgress = 0f
@@ -258,6 +271,8 @@ private fun VerseIOSRoot() {
     // 安装按钮同样加节流：避免连续点击触发两个下载任务（KVO 重复注册曾导致崩溃）
     fun installTarget(target: String) {
         if (engineLaunching) return
+        lastEngineTarget = target
+        lastEngineAction = "install"
         engineState = ""
         engineMessage = null
         engineProgress = 0f
@@ -310,7 +325,8 @@ private fun VerseIOSRoot() {
                     installedVersion = id
                     VerseStorageProvider.store?.putString(CURRENT_VERSION_KEY, id)
                 },
-                onInstallVersion = { id -> installTarget(id) }
+                onInstallVersion = { id -> installTarget(id) },
+                onOpenSettingsVersion = { currentRoute = VERSION_SETTINGS_ROUTE }
             )
             Screen.Console.route -> IosConsolePage()
             Screen.Accounts.route -> VerseAccountsPage()
@@ -337,10 +353,25 @@ private fun VerseIOSRoot() {
         }
     }
         if (engineLaunching) {
-            EngineLaunchOverlay(
-                state = engineState,
-                message = engineMessage,
-                progress = engineProgress
+            PcLaunchOverlay(
+                launchState = engineLaunchState(engineState, engineMessage, engineProgress),
+                onDismiss = {
+                    engineLaunching = false
+                    engineState = ""
+                },
+                onRetry = {
+                    val target = lastEngineTarget
+                    engineLaunching = false
+                    engineState = ""
+                    if (target != null) {
+                        if (lastEngineAction == "install") installTarget(target) else launchTarget(target)
+                    }
+                },
+                onFeedback = {
+                    engineLaunching = false
+                    engineState = ""
+                    currentRoute = Screen.Console.route
+                }
             )
         }
     }
@@ -351,11 +382,12 @@ private fun VerseIOSRoot() {
 private fun IosResourceCenter(
     installTick: Int,
     onSelectVersion: (String) -> Unit,
-    onInstallVersion: (String) -> Unit
+    onInstallVersion: (String) -> Unit,
+    onOpenSettingsVersion: (String) -> Unit
 ) {
     ResourceCenterScreen { index, entry ->
         when (index) {
-            0 -> IosDownloadPage(installTick, onSelectVersion, onInstallVersion)
+            0 -> IosDownloadPage(installTick, onSelectVersion, onInstallVersion, onOpenSettingsVersion)
             1 -> IosSearchCategory(
                 projectType = "modpack",
                 placeholder = "搜索整合包...",
@@ -793,7 +825,8 @@ private fun ModSummary.toUiItem(): ModListItemUi {
 private fun IosDownloadPage(
     installTick: Int,
     onSelectVersion: (String) -> Unit,
-    onInstallVersion: (String) -> Unit
+    onInstallVersion: (String) -> Unit,
+    onOpenSettingsVersion: (String) -> Unit
 ) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var manifest by remember { mutableStateOf<VersionManifest?>(null) }
@@ -820,23 +853,9 @@ private fun IosDownloadPage(
     val categorized = remember(manifest) {
         manifest?.let { VersionManifestRepository.categorize(it) }
     }
-    // 已安装页签：直接读实例目录，不依赖在线清单
-    val installedItems = remember(installTick, localTick, tab) {
-        VerseEngineBridge.installedVersions().map { id ->
-            VersionListItemUi(
-                id = id,
-                displayName = id,
-                kind = VersionsPageKind.RELEASE,
-                badgeLabel = "已安装",
-                meta = "",
-                installed = true,
-                rust = false,
-                manifestUrl = ""
-            )
-        }
-    }
-    val items = remember(categorized, tab, installedItems) {
-        if (tab == 4) installedItems else categorized.toItems(tab)
+    // 已安装页签由 InstalledVersionsPage 自行读取实例目录，这里只需在线清单
+    val items = remember(categorized, tab) {
+        if (tab == 4) emptyList() else categorized.toItems(tab)
     }
 
     val current = selectedVersion
@@ -851,7 +870,7 @@ private fun IosDownloadPage(
 
     DownloadPageFrame(
         sourceLabel = "BMCLAPI 镜像",
-        count = items.size,
+        count = if (tab == 4) VerseEngineBridge.installedVersions().size else items.size,
         selectedTab = tab,
         onSelectTab = { tab = it },
         loading = loading
@@ -860,10 +879,17 @@ private fun IosDownloadPage(
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text("Rust 版在 iOS 端暂不可用", fontSize = 12.sp, color = VerseColors.PcTextMuted)
             }
+        } else if (tab == 4) {
+            // 已安装版本页（与 Android 同一套卡片：分类筛选 + 启动/设置/删除）
+            InstalledVersionsPage(
+                refreshKey = installTick + localTick,
+                onInstall = { tab = 0 },
+                onOpenSettings = onOpenSettingsVersion
+            )
         } else {
             VersionsList(
                 items = items,
-                installedTab = tab == 4,
+                installedTab = false,
                 loading = loading,
                 error = error,
                 sourceLabel = "BMCLAPI 镜像",
@@ -1275,5 +1301,81 @@ private fun readTailText(path: String): String {
         builder.toString()
     } finally {
         fclose(file)
+    }
+}
+
+/**
+ * 把引擎状态映射为启动弹窗的步骤模型（与 Android 的 PcLaunchOverlay 共用同一套 UI）。
+ * 步骤顺序：账户验证 → 版本检查 → 游戏文件 → 构建参数 → 启动游戏。
+ */
+private fun engineLaunchState(state: String, message: String?, progress: Float): LaunchState {
+    val base = listOf(
+        LaunchStep("账户验证", "等待", "person"),
+        LaunchStep("版本检查", "等待", "check"),
+        LaunchStep("游戏文件", "等待", "download"),
+        LaunchStep("构建参数", "等待", "build"),
+        LaunchStep("启动游戏", "等待", "play")
+    )
+    fun stepsAt(current: Int, status: String): List<LaunchStep> = base.mapIndexed { index, step ->
+        when {
+            index < current -> step.copy(status = "完成")
+            index == current -> step.copy(status = status)
+            else -> step
+        }
+    }
+    return when (state) {
+        "preparing" -> LaunchState(
+            phase = LaunchPhase.PREPARING,
+            steps = stepsAt(1, "进行中..."),
+            currentStepIndex = 1,
+            message = message ?: "正在准备游戏文件…",
+            isLaunching = true
+        )
+        "downloading" -> {
+            val percent = (progress.coerceIn(0f, 1f) * 100).toInt()
+            LaunchState(
+                phase = LaunchPhase.FILE_CHECK,
+                steps = stepsAt(2, "下载中 $percent%"),
+                currentStepIndex = 2,
+                message = message ?: "正在下载游戏文件（$percent%）",
+                isLaunching = true
+            )
+        }
+        "launching" -> LaunchState(
+            phase = LaunchPhase.BUILD_ARGS,
+            steps = stepsAt(3, "完成"),
+            currentStepIndex = 3,
+            message = "正在启动游戏…",
+            isLaunching = true
+        )
+        "waiting_jit" -> LaunchState(
+            phase = LaunchPhase.LAUNCHING,
+            steps = stepsAt(4, "等待 JIT"),
+            currentStepIndex = 4,
+            message = message ?: "等待 JIT 启用…",
+            isLaunching = true
+        )
+        "installed" -> LaunchState(
+            phase = LaunchPhase.IDLE,
+            steps = base.map { it.copy(status = "完成") },
+            currentStepIndex = 4,
+            message = "安装完成",
+            isLaunching = false
+        )
+        "error" -> LaunchState(
+            phase = LaunchPhase.FAILED,
+            steps = stepsAt(1, "失败"),
+            currentStepIndex = 1,
+            message = message ?: "启动失败",
+            isLaunching = false,
+            errors = listOf(message ?: "启动失败，请查看运行日志")
+        )
+        else -> LaunchState(
+            phase = LaunchPhase.PREPARING,
+            steps = stepsAt(0, "进行中..."),
+            currentStepIndex = 0,
+            message = message ?: "正在准备启动…",
+            isLaunching = true
+        )
     }
 }

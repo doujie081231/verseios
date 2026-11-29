@@ -16,8 +16,41 @@ data class VerseAccountUi(
     val type: String,
     /** 线上账户显示 Xbox 玩家代号，离线账户显示说明文字 */
     val detail: String = "",
+    val selected: Boolean = false,
+    /** 正版账户 UUID：用于加载皮肤头像与预览；离线账户为空 */
+    val uuid: String = ""
+)
+
+/** 已安装版本（原版 / 加载器 / 整合包）的展示模型 */
+data class VerseInstalledVersionUi(
+    /** 版本 id；整合包为 profile:<名称> */
+    val id: String,
+    val displayName: String = id,
+    /** release / snapshot / old */
+    val kind: String = "release",
+    /** Fabric / Forge / Quilt / NeoForge；null 表示原版 */
+    val loader: String? = null,
+    /** 加载器或整合包依赖的基础游戏版本 */
+    val baseVersion: String? = null,
+    /** 是否为整合包实例（按 profile 启动） */
+    val isModpack: Boolean = false,
+    /** 卡片信息行：安装体积 / 状态说明 */
+    val info: String = "",
+    /** 是否为当前选中的启动版本 */
     val selected: Boolean = false
 )
+
+/** 已安装版本页：列表 / 选择 / 启动 / 删除 */
+interface VerseInstalledVersionService {
+    fun list(): List<VerseInstalledVersionUi>
+    fun select(id: String)
+    fun launch(id: String)
+    fun delete(id: String)
+}
+
+object VerseInstalledVersionProvider {
+    var service: VerseInstalledVersionService? = null
+}
 
 /** 账户管理：列表 / 新增离线 / 选择 / 删除 / 微软登录 */
 interface VerseAccountService {

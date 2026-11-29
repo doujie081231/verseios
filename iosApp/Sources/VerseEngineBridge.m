@@ -164,7 +164,11 @@ static NSString *verseRendererForVersion(NSString *versionId) {
     self.pendingVersionId = versionId;
     self.pendingProfileName = profileName;
     self.launchAfterInstall = launch;
-    [self postState:@"preparing" message:nil progress:0];
+    // 带上目标版本/profile：Compose 侧据此在「启动失败」时重试同一目标
+    [self postState:@"preparing" message:nil progress:0
+               extra:@{@"versionId": versionId ?: @"",
+                       @"profile": profileName ?: @"",
+                       @"launch": @(launch)}];
 
     // SurfaceViewController 取 BaseAuthenticator.current.authData[@"username"]，
     // 未登录时兜底一个离线账户，避免启动链取到 nil。
@@ -436,11 +440,26 @@ static NSString *verseRendererForVersion(NSString *versionId) {
         return;
     }
 
-    // iOS 17.4+：通过 StikDebug 的 URL Scheme 请求附加调试器以开启 JIT
+    // iOS 17.4+：通过 StikDebug 的 URL Scheme 请求附加调试器以开启 JIT。
+    // iOS 26+ 在需要 TXM/镜像内存的设备上必须同时携带 Universal JIT 脚本，
+    // 否则 StikDebug 附加后 JVM 仍拿不到可执行内存（与 Amethyst 原生启动链一致）。
     NSURL *jitURL = nil;
     if (@available(iOS 17.4, *)) {
-        NSString *urlString = [NSString stringWithFormat:@"stikjit://enable-jit?bundle-id=%@&pid=%d",
-                               NSBundle.mainBundle.bundleIdentifier, getpid()];
+        NSString *scriptDataString = @"";
+        if (DeviceHasJITFlags(JIT_FLAG_FORCE_MIRRORED | JIT_FLAG_HAS_TXM)) {
+            NSData *scriptData = [NSData dataWithContentsOfFile:
+                [NSBundle.mainBundle pathForResource:@"UniversalJIT26" ofType:@"js"]];
+            if (scriptData.length > 0) {
+                scriptDataString = [@"&script-data=" stringByAppendingString:
+                    [scriptData base64EncodedStringWithOptions:0]];
+                NSLog(@"[VerseEngine] JIT script attached, %lu bytes",
+                      (unsigned long)scriptData.length);
+            } else {
+                NSLog(@"[VerseEngine] UniversalJIT26.js missing from bundle");
+            }
+        }
+        NSString *urlString = [NSString stringWithFormat:@"stikjit://enable-jit?bundle-id=%@&pid=%d%@",
+                               NSBundle.mainBundle.bundleIdentifier, getpid(), scriptDataString];
         jitURL = [NSURL URLWithString:urlString];
     } else if (@available(iOS 16.7, *)) {
         jitURL = [NSURL URLWithString:[NSString stringWithFormat:@"sidestore://sidejit-enable?pid=%d", getpid()]];
