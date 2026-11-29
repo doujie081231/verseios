@@ -50,6 +50,8 @@ static NSString *verseRendererForVersion(NSString *versionId) {
 @property(nonatomic) BOOL launchAfterInstall;
 /// 是否正在 KVO 观察进度，避免重复移除导致崩溃
 @property(nonatomic) BOOL observingProgress;
+/// 当前正在观察的进度对象（强引用，避免观察期间被提前释放）
+@property(nonatomic, strong) NSProgress *observedProgress;
 
 + (instancetype)sharedBridge;
 
@@ -157,6 +159,8 @@ static NSString *verseRendererForVersion(NSString *versionId) {
 }
 
 - (void)prepareVersion:(NSString *)versionId profileName:(NSString *)profileName launch:(BOOL)launch {
+    NSLog(@"[VerseEngine] prepare version=%@ profile=%@ launch=%d cachedVersions=%lu",
+          versionId, profileName ?: @"-", launch, (unsigned long)remoteVersionList.count);
     self.pendingVersionId = versionId;
     self.pendingProfileName = profileName;
     self.launchAfterInstall = launch;
@@ -210,8 +214,10 @@ static NSString *verseRendererForVersion(NSString *versionId) {
         ] mutableCopy];
         [remoteVersionList addObjectsFromArray:responseObject[@"versions"]];
         setPrefObject(@"internal.latest_version", responseObject[@"latest"]);
+        NSLog(@"[VerseEngine] version manifest loaded: %lu", (unsigned long)remoteVersionList.count);
         [self startDownload:versionId];
     } failure:^(NSURLSessionTask *task, NSError *error) {
+        NSLog(@"[VerseEngine] version manifest failed: %@", error.localizedDescription);
         [self postState:@"error" message:error.localizedDescription progress:0];
         showDialog(localize(@"Error", nil), error.localizedDescription);
     }];
@@ -241,77 +247,138 @@ static NSString *verseRendererForVersion(NSString *versionId) {
 }
 
 - (void)startDownload:(NSString *)versionId {
-    self.task = [MinecraftResourceDownloadTask new];
+    // 同一时间只保留一个下载任务，先安全清理上一次的 KVO 观察
+    [self stopObservingProgress];
+    self.task = nil;
+
+    NSLog(@"[VerseEngine] start download %@", versionId);
+    MinecraftResourceDownloadTask *task = [MinecraftResourceDownloadTask new];
+    self.task = task;
     __weak typeof(self) weakSelf = self;
-    self.task.handleError = ^{
-        if (weakSelf.observingProgress) {
-            [weakSelf.task.progress removeObserver:weakSelf forKeyPath:@"fractionCompleted"];
-            weakSelf.observingProgress = NO;
-        }
-        [weakSelf postState:@"error" message:nil progress:0];
-        weakSelf.task = nil;
+    __weak MinecraftResourceDownloadTask *weakTask = task;
+    task.handleError = ^{
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (weakTask == nil || weakSelf.task != weakTask) {
+                return;
+            }
+            NSLog(@"[VerseEngine] download error for %@", versionId);
+            [weakSelf stopObservingProgress];
+            weakSelf.task = nil;
+            [weakSelf postState:@"error" message:nil progress:0];
+        });
     };
 
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-        [weakSelf.task downloadVersion:@{@"id": versionId, @"type": @"custom"}];
+        [weakTask downloadVersion:@{@"id": versionId, @"type": @"custom"}];
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (weakSelf.task.progress == nil) {
+            if (weakTask == nil || weakSelf.task != weakTask) {
+                return;
+            }
+            NSProgress *progress = weakTask.progress;
+            if (progress == nil) {
+                NSLog(@"[VerseEngine] download task did not start for %@", versionId);
                 [weakSelf postState:@"error" message:@"下载任务未启动" progress:0];
                 return;
             }
-            weakSelf.observingProgress = YES;
-            [weakSelf.task.progress addObserver:weakSelf
-                                     forKeyPath:@"fractionCompleted"
-                                        options:NSKeyValueObservingOptionInitial
-                                        context:nil];
-            [weakSelf postState:@"downloading" message:nil progress:0];
+            NSLog(@"[VerseEngine] observing progress for %@ total=%lld",
+                  versionId, (long long)progress.totalUnitCount);
+            [weakSelf beginObservingProgress:progress task:weakTask];
         });
     });
+}
+
+/// 注册进度观察。注意不能使用 NSKeyValueObservingOptionInitial：
+/// 该选项会在 addObserver 调用内部同步回调，此时观察者尚未完成注册，
+/// 若在回调里 removeObserver 会抛 NSRangeException（真机已复现 SIGABRT 崩溃）。
+- (void)beginObservingProgress:(NSProgress *)progress task:(MinecraftResourceDownloadTask *)task {
+    if (progress == nil || task == nil || task != self.task) {
+        return;
+    }
+    [self stopObservingProgress];
+    self.observedProgress = progress;
+    self.observingProgress = YES;
+    [progress addObserver:self forKeyPath:@"fractionCompleted" options:0 context:nil];
+
+    if (progress.finished) {
+        // 文件已全部就绪（无需下载），直接走收尾流程
+        NSLog(@"[VerseEngine] progress already finished for %@", self.pendingVersionId);
+        [self finishTaskIfCurrent:task];
+        return;
+    }
+    [self postState:@"downloading" message:nil progress:progress.fractionCompleted];
+}
+
+/// 移除进度观察，重复调用安全
+- (void)stopObservingProgress {
+    NSProgress *progress = self.observedProgress;
+    BOOL observing = self.observingProgress;
+    self.observedProgress = nil;
+    self.observingProgress = NO;
+    if (!observing || progress == nil) {
+        return;
+    }
+    @try {
+        [progress removeObserver:self forKeyPath:@"fractionCompleted"];
+    } @catch (NSException *exception) {
+        NSLog(@"[VerseEngine] removeObserver ignored: %@", exception.reason);
+    }
 }
 
 - (void)observeValueForKeyPath:(NSString *)keyPath
                       ofObject:(id)object
                         change:(NSDictionary<NSKeyValueChangeKey, id> *)change
                        context:(void *)context {
-    if (![keyPath isEqualToString:@"fractionCompleted"] || !self.observingProgress ||
-        object != self.task.progress) {
+    if (![keyPath isEqualToString:@"fractionCompleted"]) {
         [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
         return;
     }
 
     MinecraftResourceDownloadTask *task = self.task;
+    if (task == nil || object != task.progress) {
+        return;
+    }
     NSProgress *progress = task.progress;
     [self postState:@"downloading" message:progress.localizedAdditionalDescription progress:progress.fractionCompleted];
 
     if (!progress.finished) {
         return;
     }
+    // KVO 回调可能来自后台线程，收尾统一切回主线程，并校验任务仍是当前任务
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self finishTaskIfCurrent:task];
+    });
+}
 
-    [progress removeObserver:self forKeyPath:@"fractionCompleted"];
-    self.observingProgress = NO;
+/// 下载/安装收尾：只有当前任务生效，避免重复回调或旧任务覆盖新任务
+- (void)finishTaskIfCurrent:(MinecraftResourceDownloadTask *)task {
+    if (self.task != task) {
+        return;
+    }
+    [self stopObservingProgress];
+    // 先置空，KVO 回调可能重复触发，保证收尾只执行一次
+    self.task = nil;
+
     NSDictionary *metadata = task.metadata;
     NSString *versionId = self.pendingVersionId;
     BOOL shouldLaunch = self.launchAfterInstall;
-    // 先置空，KVO 回调可能来自后台线程且可能重复触发，保证收尾只执行一次
-    self.task = nil;
+    NSLog(@"[VerseEngine] install finished %@ launch=%d metadata=%d",
+          versionId, shouldLaunch, metadata != nil);
 
-    dispatch_async(dispatch_get_main_queue(), ^{
-        if (metadata == nil) {
-            [self postState:@"error" message:@"安装完成后未取到版本元数据" progress:0];
-            return;
-        }
+    if (metadata == nil) {
+        [self postState:@"error" message:@"安装完成后未取到版本元数据" progress:0];
+        return;
+    }
 
-        if (!shouldLaunch) {
-            [self postState:@"installed"
-                    message:@"安装完成"
-                   progress:1
-                      extra:@{@"versionId": versionId ?: @""}];
-            return;
-        }
+    if (!shouldLaunch) {
+        [self postState:@"installed"
+                message:@"安装完成"
+               progress:1
+                  extra:@{@"versionId": versionId ?: @""}];
+        return;
+    }
 
-        [self postState:@"launching" message:@"正在启动游戏" progress:1];
-        [self launchWithMetadata:metadata];
-    });
+    [self postState:@"launching" message:@"正在启动游戏" progress:1];
+    [self launchWithMetadata:metadata];
 }
 
 - (void)launchWithMetadata:(NSDictionary *)metadata {

@@ -195,21 +195,34 @@ private fun VerseIOSRoot() {
             engineState = state
             engineMessage = info["message"] as? String
             engineProgress = (info["progress"] as? NSNumber)?.floatValue ?: engineProgress
-            if (state == "error") {
-                engineLaunching = false
-            } else if (state == "installed") {
-                engineLaunching = false
+            if (state == "installed") {
+                // 已安装完成：遮罩先保留，由下方 LaunchedEffect 延迟收起，
+                // 避免「准备一下就闪退消失」的观感
                 installTick++
                 (info["versionId"] as? String)?.takeIf { it.isNotBlank() }?.let {
                     installedVersion = it
                     VerseStorageProvider.store?.putString(CURRENT_VERSION_KEY, it)
                 }
             } else if (state == "preparing" || state == "downloading" ||
-                state == "launching" || state == "waiting_jit"
+                state == "launching" || state == "waiting_jit" || state == "error"
             ) {
                 engineLaunching = true
             }
         }
+    }
+
+    // 结束态（安装完成 / 安装失败）短暂停留后收起遮罩，
+    // 让用户能看到结果，而不是弹窗一闪就消失
+    LaunchedEffect(engineState, engineLaunching) {
+        if (!engineLaunching) return@LaunchedEffect
+        val stayMillis = when (engineState) {
+            "installed" -> 1200L
+            "error" -> 2500L
+            else -> return@LaunchedEffect
+        }
+        delay(stayMillis)
+        engineState = ""
+        engineLaunching = false
     }
 
     // 整合包安装完成：刷新主页卡片与已安装列表
@@ -227,6 +240,9 @@ private fun VerseIOSRoot() {
     // 统一启动入口：普通版本直接启动，整合包按 profile 启动
     fun launchTarget(target: String) {
         if (engineLaunching) return
+        engineState = ""
+        engineMessage = null
+        engineProgress = 0f
         engineLaunching = true
         VerseStorageProvider.store?.putString(CURRENT_VERSION_KEY, target)
         if (target.startsWith("profile:")) {
@@ -234,6 +250,16 @@ private fun VerseIOSRoot() {
         } else {
             VerseEngineBridge.launch(target)
         }
+    }
+
+    // 安装按钮同样加节流：避免连续点击触发两个下载任务（KVO 重复注册曾导致崩溃）
+    fun installTarget(target: String) {
+        if (engineLaunching) return
+        engineState = ""
+        engineMessage = null
+        engineProgress = 0f
+        engineLaunching = true
+        VerseEngineBridge.install(target)
     }
 
     // 未安装任何版本时先指向「最新正式版」，点击启动会自动下载安装后再开游戏
@@ -275,10 +301,14 @@ private fun VerseIOSRoot() {
             ) {
                 HomePageContent(gridState = gridState)
             }
-            Screen.Resources.route -> IosResourceCenter(installTick) { id ->
-                installedVersion = id
-                VerseStorageProvider.store?.putString(CURRENT_VERSION_KEY, id)
-            }
+            Screen.Resources.route -> IosResourceCenter(
+                installTick = installTick,
+                onSelectVersion = { id ->
+                    installedVersion = id
+                    VerseStorageProvider.store?.putString(CURRENT_VERSION_KEY, id)
+                },
+                onInstallVersion = { id -> installTarget(id) }
+            )
             Screen.Console.route -> IosConsolePage()
             Screen.Accounts.route -> VerseAccountsPage()
             Screen.Settings.route -> VerseSettingsPage()
@@ -315,10 +345,14 @@ private fun VerseIOSRoot() {
 
 /** 资源中心：左侧分类共享，右侧在数据层接入前展示对应分类的空态骨架 */
 @Composable
-private fun IosResourceCenter(installTick: Int, onSelectVersion: (String) -> Unit) {
+private fun IosResourceCenter(
+    installTick: Int,
+    onSelectVersion: (String) -> Unit,
+    onInstallVersion: (String) -> Unit
+) {
     ResourceCenterScreen { index, entry ->
         when (index) {
-            0 -> IosDownloadPage(installTick, onSelectVersion)
+            0 -> IosDownloadPage(installTick, onSelectVersion, onInstallVersion)
             1 -> IosSearchCategory(
                 projectType = "modpack",
                 placeholder = "搜索整合包...",
@@ -753,7 +787,11 @@ private fun ModSummary.toUiItem(): ModListItemUi {
 }
 
 @Composable
-private fun IosDownloadPage(installTick: Int, onSelectVersion: (String) -> Unit) {
+private fun IosDownloadPage(
+    installTick: Int,
+    onSelectVersion: (String) -> Unit,
+    onInstallVersion: (String) -> Unit
+) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var manifest by remember { mutableStateOf<VersionManifest?>(null) }
     var loading by remember { mutableStateOf(true) }
@@ -800,7 +838,11 @@ private fun IosDownloadPage(installTick: Int, onSelectVersion: (String) -> Unit)
 
     val current = selectedVersion
     if (current != null) {
-        IosVersionDetail(current, onBack = { selectedVersion = null })
+        IosVersionDetail(
+            current,
+            onBack = { selectedVersion = null },
+            onInstall = { onInstallVersion(it) }
+        )
         return
     }
 
@@ -843,7 +885,11 @@ private fun IosDownloadPage(installTick: Int, onSelectVersion: (String) -> Unit)
 
 /** 版本详情：读取版本 json，展示 Java/依赖库/客户端等信息 */
 @Composable
-private fun IosVersionDetail(item: VersionListItemUi, onBack: () -> Unit) {
+private fun IosVersionDetail(
+    item: VersionListItemUi,
+    onBack: () -> Unit,
+    onInstall: (String) -> Unit
+) {
     var detail by remember(item.id) { mutableStateOf<VersionDetailUi?>(null) }
     var loading by remember(item.id) { mutableStateOf(true) }
     var error by remember(item.id) { mutableStateOf<String?>(null) }
@@ -882,7 +928,7 @@ private fun IosVersionDetail(item: VersionListItemUi, onBack: () -> Unit) {
         onBack = onBack,
         onRetry = { reloadKey++ },
         installHint = "点击下方按钮安装该版本（内置 Java 运行时），安装完成后可在主页启动。",
-        onInstall = { VerseEngineBridge.install(item.id) }
+        onInstall = { onInstall(item.id) }
     )
 }
 

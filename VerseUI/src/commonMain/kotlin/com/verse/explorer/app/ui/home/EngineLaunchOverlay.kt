@@ -45,6 +45,8 @@ fun EngineLaunchOverlay(
     val title = when (state) {
         "preparing" -> "正在准备游戏文件"
         "downloading" -> "正在下载游戏文件"
+        "installed" -> "安装完成"
+        "error" -> "安装失败"
         "launching" -> "正在启动游戏"
         "waiting_jit" -> "等待 JIT 启用"
         else -> "正在启动游戏"
@@ -70,8 +72,10 @@ fun EngineLaunchOverlay(
                 .padding(horizontal = 20.dp, vertical = 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            RoseLoader(size = 34.dp)
-            Spacer(Modifier.height(12.dp))
+            if (state != "installed" && state != "error") {
+                RoseLoader(size = 34.dp)
+                Spacer(Modifier.height(12.dp))
+            }
             Text(
                 text = title,
                 color = VerseColors.PcTextPrimary,
@@ -79,7 +83,7 @@ fun EngineLaunchOverlay(
                 fontWeight = FontWeight.SemiBold
             )
             Spacer(Modifier.height(12.dp))
-            if (state != "waiting_jit") {
+            if (state != "waiting_jit" && state != "error") {
                 VerseProgressBar(
                     progress = animated,
                     modifier = Modifier.fillMaxWidth(),
@@ -104,6 +108,16 @@ fun EngineLaunchOverlay(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                }
+            } else if (state == "error") {
+                message?.takeIf { it.isNotBlank() }?.let {
+                    Text(
+                        text = it,
+                        color = VerseColors.PcRed,
+                        fontSize = 11.sp,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             } else {
                 message?.takeIf { it.isNotBlank() }?.let {
