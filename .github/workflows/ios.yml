@@ -18,6 +18,11 @@ on:
       - "gradle.properties"
   workflow_dispatch:
 
+# 同一分支只保留最新一次构建，避免旧提交继续占用执行器
+concurrency:
+  group: ios-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-ipa:
     runs-on: macos-latest
@@ -68,6 +73,15 @@ jobs:
         with:
           validate-wrappers: false
 
+      # Kotlin/Native 工具链与平台库：冷缓存首次要下载几百 MB，缓存后每次省数分钟
+      - name: Cache Kotlin/Native toolchain
+        uses: actions/cache@v4
+        with:
+          path: ~/.konan
+          key: konan-${{ runner.os }}-${{ hashFiles('gradle.properties', 'settings.gradle.kts', 'build.gradle.kts') }}
+          restore-keys: |
+            konan-${{ runner.os }}-
+
       - name: Toolchain info
         run: |
           xcodebuild -version
@@ -107,6 +121,17 @@ jobs:
           ls -la third_party/Amethyst-iOS/Natives/build/*.dylib
 
       # P2P 联机隧道内核（sculk / iroh）：Rust 静态库，供 ObjC 桥直接调用
+      - name: Cache Rust toolchain build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/sculk-ffi/target
+          key: rust-ios-${{ runner.os }}-${{ hashFiles('rust/**/Cargo.lock', 'rust/**/Cargo.toml') }}
+          restore-keys: |
+            rust-ios-${{ runner.os }}-
+
       - name: Build sculk tunnel core (Rust, iosArm64)
         run: |
           rustup toolchain install stable --profile minimal
@@ -115,6 +140,13 @@ jobs:
           cargo +stable build --release --target aarch64-apple-ios
           ls -lh target/aarch64-apple-ios/release/libsculk_ffi.a
 
+      # 四个 JRE 合计约 200MB，缓存解压结果后无需每次重新下载
+      - name: Cache iOS JREs
+        uses: actions/cache@v4
+        with:
+          path: third_party/Amethyst-iOS/depends
+          key: amethyst-jre-${{ runner.os }}-v1
+
       - name: Download iOS JREs
         run: |
           set -e
@@ -122,6 +154,10 @@ jobs:
           mkdir -p depends
           cd depends
           for v in 8 17 21 25; do
+            if [ -d "java-$v-openjdk/lib" ]; then
+              echo "JRE $v already cached"
+              continue
+            fi
             curl -fL -o "jre$v.zip" "https://assets.angelauramc.dev/openjdk/ios-arm64/jre$v-ios-aarch64.zip"
             mkdir -p "jre$v-unzip" "java-$v-openjdk"
             unzip -oq "jre$v.zip" -d "jre$v-unzip"
