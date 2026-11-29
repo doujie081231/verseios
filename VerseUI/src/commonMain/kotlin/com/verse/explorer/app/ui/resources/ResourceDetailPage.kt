@@ -48,6 +48,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.verse.explorer.app.ui.components.RoseLoader
+import com.verse.explorer.app.ui.components.VerseProgressBar
 import com.verse.explorer.app.ui.components.effects.verseItemAppear
 import com.verse.explorer.app.ui.components.navButtonAvoid
 import com.verse.explorer.app.ui.theme.VerseColors
@@ -64,6 +65,8 @@ data class ResourceVersionUi(
     val loaders: List<String>,
     val datePublished: String,
     val sizeText: String,
+    /** 原始字节数：整合包安装等场景需要真实大小，未知时为 0 */
+    val fileSizeBytes: Long = 0L,
     val fileUrl: String = "",
     val fileName: String = "",
     val downloadState: ResourceVersionDownloadState = ResourceVersionDownloadState.IDLE,
@@ -350,11 +353,12 @@ private fun VersionDownloadControl(
     when (version.downloadState) {
         ResourceVersionDownloadState.DOWNLOADING -> {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(
-                    progress = { version.progress.coerceIn(0f, 1f) },
-                    modifier = Modifier.size(13.dp),
-                    strokeWidth = 2.dp,
-                    color = VerseColors.PcAccent
+                VerseProgressBar(
+                    progress = version.progress.coerceIn(0f, 1f),
+                    modifier = Modifier.width(52.dp),
+                    height = 5.dp,
+                    color = VerseColors.PcAccent,
+                    trackColor = VerseColors.PcBgActive
                 )
                 Spacer(Modifier.width(5.dp))
                 Text(

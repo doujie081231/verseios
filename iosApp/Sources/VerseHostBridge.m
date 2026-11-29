@@ -89,6 +89,8 @@ static void verse_post_event(NSDictionary *info) {
         [self handleSelectAccount:info];
     } else if ([action isEqualToString:@"accounts.delete"]) {
         [self handleDeleteAccount:info];
+    } else if ([action isEqualToString:@"profiles.list"]) {
+        [self handleProfilesList];
     } else if ([action isEqualToString:@"accounts.microsoft"]) {
         dispatch_async(dispatch_get_main_queue(), ^{
             [self handleMicrosoftLogin];
@@ -373,8 +375,28 @@ static void verse_post_event(NSDictionary *info) {
     }
 }
 
-#pragma mark - 联机
+#pragma mark - 存储 / 配置
 
+/// 已保存的 profile（含整合包）：name \t lastVersionId \t isModpack
+- (void)handleProfilesList {
+    [PLProfiles updateCurrent];
+    NSMutableDictionary *profiles = PLProfiles.current.profiles;
+    NSMutableArray *lines = [NSMutableArray array];
+    for (NSString *name in profiles) {
+        NSDictionary *profile = profiles[name];
+        if (![profile isKindOfClass:NSDictionary.class]) {
+            continue;
+        }
+        NSString *versionId = profile[@"lastVersionId"] ?: @"";
+        NSString *gameDir = profile[@"gameDir"] ?: @".";
+        BOOL isModpack = [gameDir containsString:@"custom_gamedir"];
+        [lines addObject:[NSString stringWithFormat:@"%@\t%@\t%d", name, versionId, isModpack ? 1 : 0]];
+    }
+    [NSUserDefaults.standardUserDefaults setObject:[lines componentsJoinedByString:@"\n"]
+                                           forKey:@"verse.profiles.list"];
+}
+
+#pragma mark - 联机
 - (void)handleLanInfo {
     [NSUserDefaults.standardUserDefaults setObject:[[self localIPv4Addresses] componentsJoinedByString:@"\n"]
                                            forKey:@"verse.lan.ips"];

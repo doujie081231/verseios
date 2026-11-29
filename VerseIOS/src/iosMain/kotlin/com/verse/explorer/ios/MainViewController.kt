@@ -52,9 +52,11 @@ import com.verse.explorer.app.ui.home.HomeVersionUi
 import com.verse.explorer.app.ui.home.LocalHomeHub
 import com.verse.explorer.app.ui.home.VerseKeyValueStore
 import com.verse.explorer.app.ui.home.VerseStorageProvider
+import com.verse.explorer.app.ui.host.DownloadPopup
 import com.verse.explorer.app.ui.host.VerseAccountsPage
 import com.verse.explorer.app.ui.host.VerseLanPage
 import com.verse.explorer.app.ui.host.VerseLanProvider
+import com.verse.explorer.app.ui.host.VerseModpackProvider
 import com.verse.explorer.app.ui.host.VerseSettingsPage
 import com.verse.explorer.app.ui.host.VerseTransferPage
 import com.verse.explorer.app.ui.host.VerseVersionSettingsPage
@@ -177,8 +179,12 @@ private fun VerseIOSRoot() {
     LaunchedEffect(Unit) {
         runCatching { VersionManifestRepository.fetch() }
         val stored = VerseStorageProvider.store?.getString(CURRENT_VERSION_KEY)
-        installedVersion = stored?.takeIf { VerseEngineBridge.isInstalled(it) }
-            ?: VerseEngineBridge.firstInstalledVersion()
+        installedVersion = when {
+            stored == null -> null
+            stored.startsWith("profile:") -> stored
+            VerseEngineBridge.isInstalled(stored) -> stored
+            else -> null
+        } ?: VerseEngineBridge.firstInstalledVersion()
         NSNotificationCenter.defaultCenter.addObserverForName(
             name = "VerseEngineState",
             `object` = null,
@@ -206,37 +212,54 @@ private fun VerseIOSRoot() {
         }
     }
 
+    // 整合包安装完成：刷新主页卡片与已安装列表
+    NSNotificationCenter.defaultCenter.addObserverForName(
+        name = "VerseHostEvent",
+        `object` = null,
+        queue = NSOperationQueue.mainQueue
+    ) { notification ->
+        val action = notification?.userInfo?.get("action") as? String
+        if (action == "modpack.changed") {
+            installTick++
+        }
+    }
+
+    // 统一启动入口：普通版本直接启动，整合包按 profile 启动
+    fun launchTarget(target: String) {
+        if (engineLaunching) return
+        engineLaunching = true
+        VerseStorageProvider.store?.putString(CURRENT_VERSION_KEY, target)
+        if (target.startsWith("profile:")) {
+            VerseEngineBridge.launchProfile(target.removePrefix("profile:"))
+        } else {
+            VerseEngineBridge.launch(target)
+        }
+    }
+
     // 未安装任何版本时先指向「最新正式版」，点击启动会自动下载安装后再开游戏
     val launchVersionId = installedVersion ?: "latest-release"
+    val launchDisplayName = when {
+        launchVersionId.startsWith("profile:") -> launchVersionId.removePrefix("profile:")
+        installedVersion != null -> installedVersion
+        else -> "最新正式版"
+    }
     val hub = HomeHubState(
         hasAccount = true,
         currentVersion = HomeVersionUi(
             id = launchVersionId,
-            displayName = installedVersion ?: "最新正式版"
+            displayName = launchDisplayName
         ),
         currentVersionId = launchVersionId,
         launching = engineLaunching,
         // 点「当前版本」卡片进入资源中心的版本下载页，可选择具体版本安装
         onOpenVersions = { currentRoute = Screen.Resources.route },
-        onLaunch = {
-            if (!engineLaunching) {
-                engineLaunching = true
-                VerseStorageProvider.store?.putString(CURRENT_VERSION_KEY, launchVersionId)
-                VerseEngineBridge.launch(launchVersionId)
-            }
-        }
+        onLaunch = { launchTarget(launchVersionId) }
     )
     // 主页版本卡片数据源：已安装版本各生成一张卡片，安装/删除后刷新
     val versionCardsSource = remember { IosHomeVersionCardsSource() }
     LaunchedEffect(installTick) { versionCardsSource.refresh() }
     val versionActions = HomeVersionActions(
-        onLaunch = { id ->
-            if (!engineLaunching) {
-                engineLaunching = true
-                VerseStorageProvider.store?.putString(CURRENT_VERSION_KEY, id)
-                VerseEngineBridge.launch(id)
-            }
-        },
+        onLaunch = { id -> launchTarget(id) },
         onOpenVersionSettings = { currentRoute = VERSION_SETTINGS_ROUTE }
     )
     Box(Modifier.fillMaxSize()) {
@@ -263,13 +286,7 @@ private fun VerseIOSRoot() {
             Screen.Transfer.route -> VerseTransferPage()
             VERSION_SETTINGS_ROUTE -> VerseVersionSettingsPage(
                 installedVersions = VerseEngineBridge.installedVersions(),
-                onLaunch = { id ->
-                    if (!engineLaunching) {
-                        engineLaunching = true
-                        VerseStorageProvider.store?.putString(CURRENT_VERSION_KEY, id)
-                        VerseEngineBridge.launch(id)
-                    }
-                },
+                onLaunch = { id -> launchTarget(id) },
                 onBack = { currentRoute = Screen.Home.route }
             )
             else -> {
@@ -488,6 +505,15 @@ private fun IosResourceDetail(summary: ModListItemUi, projectType: String, onBac
     var downloadStates by remember(summary.id) {
         mutableStateOf<Map<String, Pair<ResourceVersionDownloadState, Float>>>(emptyMap())
     }
+    // 下载弹窗（与 Android 一致的淡入/缩放动画）
+    var popupVisible by remember(summary.id) { mutableStateOf(false) }
+    var popupModpack by remember(summary.id) { mutableStateOf(false) }
+    var popupTitle by remember(summary.id) { mutableStateOf(summary.title) }
+    var popupState by remember(summary.id) { mutableStateOf("准备下载") }
+    var popupProgress by remember(summary.id) { mutableStateOf<Float?>(null) }
+    var popupStatus by remember(summary.id) { mutableStateOf<String?>(null) }
+    var popupError by remember(summary.id) { mutableStateOf<String?>(null) }
+    var popupDone by remember(summary.id) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(summary.id, reloadKey) {
@@ -517,6 +543,7 @@ private fun IosResourceDetail(summary: ModListItemUi, projectType: String, onBac
                             loaders = version.loaders,
                             datePublished = version.datePublished,
                             sizeText = formatFileSize(version.fileSize),
+                            fileSizeBytes = version.fileSize,
                             fileUrl = version.fileUrl,
                             fileName = version.fileName,
                             downloadState = if (fileSizeOrZero(target) > 0) {
@@ -558,6 +585,25 @@ private fun IosResourceDetail(summary: ModListItemUi, projectType: String, onBac
                 currentState != ResourceVersionDownloadState.DONE &&
                 version.fileUrl.isNotBlank()
             ) {
+                popupTitle = detail?.title ?: summary.title
+                popupModpack = projectType == "modpack"
+                popupVisible = true
+                popupError = null
+                popupDone = false
+                popupStatus = version.sizeText
+                if (projectType == "modpack") {
+                    popupState = "正在安装整合包"
+                    popupProgress = null
+                    downloadStates = downloadStates + (version.id to (ResourceVersionDownloadState.DOWNLOADING to 0f))
+                    VerseModpackProvider.service?.install(
+                        title = popupTitle,
+                        iconUrl = summary.iconUrl,
+                        fileUrl = version.fileUrl,
+                        fileSize = version.fileSizeBytes
+                    )
+                } else {
+                popupState = "正在下载"
+                popupProgress = 0f
                 val target = downloadPath(summary.id, version.fileName.ifBlank { version.id })
                 scope.launch {
                     downloadStates = downloadStates + (version.id to (ResourceVersionDownloadState.DOWNLOADING to 0f))
@@ -567,26 +613,94 @@ private fun IosResourceDetail(summary: ModListItemUi, projectType: String, onBac
                             targetPath = target
                         ) { downloaded, total ->
                             val progress = if (total > 0) downloaded.toFloat() / total else 0f
+                            popupProgress = progress.coerceIn(0f, 1f)
                             downloadStates = downloadStates + (
                                 version.id to (ResourceVersionDownloadState.DOWNLOADING to progress.coerceIn(0f, 1f))
                                 )
                         }
                         downloadStates = downloadStates + (version.id to (ResourceVersionDownloadState.DONE to 1f))
+                        popupProgress = 1f
+                        popupState = "正在写入游戏目录"
                         // 下载完成后放进实例目录，进游戏直接生效
-                        installResourceFile(
+                        val installed = installResourceFile(
                             projectType = projectType,
                             sourcePath = target,
                             fileName = version.fileName.ifBlank { version.id }
                         )
+                        popupDone = true
+                        popupState = if (installed) "安装完成" else "已下载"
+                        popupStatus = if (installed) {
+                            "已放入 ${resourceFolderName(projectType)} 目录，进游戏直接生效"
+                        } else {
+                            "未找到游戏实例目录，请先启动一次游戏再安装"
+                        }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Throwable) {
                         downloadStates = downloadStates + (version.id to (ResourceVersionDownloadState.FAILED to 0f))
+                        popupError = e.message ?: "下载失败"
+                        popupState = "下载失败"
                     }
                 }
             }
         }
     )
+
+    // 整合包安装进度：由原生安装链路写入，弹窗轮询展示
+    LaunchedEffect(popupVisible, popupModpack) {
+        if (!popupVisible || !popupModpack) return@LaunchedEffect
+        while (popupVisible) {
+            val state = runCatching { VerseModpackProvider.service?.state() }.getOrNull()
+            if (state != null && state.visible) {
+                popupProgress = if (state.progress < 0f) null else state.progress
+                popupState = when (state.phase) {
+                    "done" -> "安装完成"
+                    "error" -> "安装失败"
+                    else -> "正在安装整合包"
+                }
+                if (state.status.isNotBlank()) popupStatus = state.status
+                popupDone = state.phase == "done"
+                popupError = state.error
+                val target = detail?.versions?.firstOrNull { it.fileUrl.isNotBlank() }?.id
+                if (target != null) {
+                    val rowState = when (state.phase) {
+                        "done" -> ResourceVersionDownloadState.DONE
+                        "error" -> ResourceVersionDownloadState.FAILED
+                        else -> ResourceVersionDownloadState.DOWNLOADING
+                    }
+                    downloadStates = downloadStates + (
+                        target to (rowState to if (state.progress < 0f) 0f else state.progress)
+                        )
+                }
+                if (popupDone || popupError != null) break
+            }
+            delay(700)
+        }
+    }
+
+    DownloadPopup(
+        visible = popupVisible,
+        title = popupTitle,
+        stateLabel = popupState,
+        iconUrl = summary.iconUrl,
+        progress = popupProgress,
+        status = popupStatus,
+        error = popupError,
+        done = popupDone,
+        onDismiss = {
+            popupVisible = false
+            if (popupModpack) {
+                VerseModpackProvider.service?.dismiss()
+            }
+        }
+    )
+}
+
+private fun resourceFolderName(projectType: String): String = when (projectType) {
+    "mod" -> "mods"
+    "resourcepack" -> "resourcepacks"
+    "shader" -> "shaderpacks"
+    else -> "游戏"
 }
 
 private fun downloadPath(projectId: String, fileName: String): String =
@@ -841,10 +955,12 @@ object VerseEngineBridge {
     private const val INSTALL_NOTIFICATION = "VerseEngineInstall"
 
     /** 读取已安装版本（Amethyst 实例目录下的 versions/<id>/<id>.json） */
-    fun firstInstalledVersion(): String? = installedVersions().maxOrNull()
+    fun firstInstalledVersion(): String? =
+        installedVersions().filterNot { isLoaderVersion(it) }.maxOrNull()
 
     /** 已安装版本列表（升序） */
-    fun installedVersions(): List<String> {        val gameDir = getenv("GAME_DIR")?.toKString() ?: return emptyList()
+    fun installedVersions(): List<String> {
+        val gameDir = getenv("GAME_DIR")?.toKString() ?: return emptyList()
         val fileManager = NSFileManager.defaultManager
         val versionsDir = "$gameDir/versions"
         val names = fileManager.contentsOfDirectoryAtPath(versionsDir, null) as? List<*> ?: return emptyList()
@@ -852,6 +968,12 @@ object VerseEngineBridge {
             .filter { fileManager.fileExistsAtPath("$versionsDir/$it/$it.json") }
             .sorted()
     }
+
+    /** Fabric/Quilt/Forge 的 loader 版本不是独立实例，主页与默认启动都应跳过 */
+    fun isLoaderVersion(versionId: String): Boolean =
+        versionId.contains("fabric-loader-") || versionId.contains("quilt-loader-") ||
+            versionId.contains("-forge-") || versionId.contains("neoforge-") ||
+            versionId == "(Default)"
 
     /** 指定版本是否已安装 */
     fun isInstalled(versionId: String): Boolean {
@@ -874,6 +996,26 @@ object VerseEngineBridge {
     fun install(versionId: String) {
         NSNotificationCenter.defaultCenter.postNotificationName(INSTALL_NOTIFICATION, versionId)
     }
+
+    /** 整合包等已保存 profile 的名称（gameDir 指向 custom_gamedir） */
+    fun modpackProfiles(): List<String> {
+        NSNotificationCenter.defaultCenter.postNotificationName(
+            "VerseHostRequest",
+            null,
+            mapOf<Any?, Any?>("action" to "profiles.list")
+        )
+        val raw = NSUserDefaults.standardUserDefaults.stringForKey("verse.profiles.list")
+            ?: return emptyList()
+        return raw.split('\n').filter { it.isNotBlank() }.mapNotNull { line ->
+            val parts = line.split('\t')
+            if (parts.size >= 3 && parts[2] == "1") parts[0] else null
+        }
+    }
+
+    /** 按 profile 启动（保留其 gameDir 与版本） */
+    fun launchProfile(profileName: String) {
+        NSNotificationCenter.defaultCenter.postNotificationName("VerseEngineLaunchProfile", profileName)
+    }
 }
 
 /**
@@ -888,16 +1030,26 @@ private class IosHomeVersionCardsSource : HomeVersionCardsSource {
 
     fun refresh() {
         val ids = VerseEngineBridge.installedVersions()
+            .filterNot { VerseEngineBridge.isLoaderVersion(it) }
+        val versionCards = ids.map { id ->
+            HomeVersionCardState(
+                cardId = "version:$id",
+                versionId = id,
+                status = HomeVersionCardStatus.AVAILABLE,
+                version = HomeVersionUi(id = id, displayName = id)
+            )
+        }
+        val modpackCards = VerseEngineBridge.modpackProfiles().map { name ->
+            HomeVersionCardState(
+                cardId = "profile:$name",
+                versionId = "profile:$name",
+                status = HomeVersionCardStatus.AVAILABLE,
+                version = HomeVersionUi(id = "profile:$name", displayName = name)
+            )
+        }
         state.value = HomeVersionCardsSnapshot(
             initialized = true,
-            cards = ids.map { id ->
-                HomeVersionCardState(
-                    cardId = "version:$id",
-                    versionId = id,
-                    status = HomeVersionCardStatus.AVAILABLE,
-                    version = HomeVersionUi(id = id, displayName = id)
-                )
-            }
+            cards = versionCards + modpackCards
         )
     }
 

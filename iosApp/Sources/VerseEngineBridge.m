@@ -13,6 +13,7 @@
 extern __weak UIWindow *mainWindow;
 
 static NSString *const kVerseEngineLaunchNotification = @"VerseEngineLaunch";
+static NSString *const kVerseEngineLaunchProfileNotification = @"VerseEngineLaunchProfile";
 static NSString *const kVerseEngineInstallNotification = @"VerseEngineInstall";
 static NSString *const kVerseEngineStateNotification = @"VerseEngineState";
 
@@ -43,6 +44,8 @@ static NSString *verseRendererForVersion(NSString *versionId) {
 
 @property(nonatomic) MinecraftResourceDownloadTask *task;
 @property(nonatomic, copy) NSString *pendingVersionId;
+/// 非空表示启动的是已保存 profile（整合包）：不覆盖 profile 的 gameDir/版本
+@property(nonatomic, copy) NSString *pendingProfileName;
 /// YES：下载完成后直接启动游戏；NO：只安装，安装完成后通知 Compose 更新当前版本
 @property(nonatomic) BOOL launchAfterInstall;
 /// 是否正在 KVO 观察进度，避免重复移除导致崩溃
@@ -72,6 +75,10 @@ static NSString *verseRendererForVersion(NSString *versionId) {
     [NSNotificationCenter.defaultCenter addObserver:[self sharedBridge]
                                            selector:@selector(handleInstallNotification:)
                                                name:kVerseEngineInstallNotification
+                                             object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:[self sharedBridge]
+                                           selector:@selector(handleLaunchProfileNotification:)
+                                               name:kVerseEngineLaunchProfileNotification
                                              object:nil];
 }
 
@@ -116,8 +123,43 @@ static NSString *verseRendererForVersion(NSString *versionId) {
     });
 }
 
+- (void)handleLaunchProfileNotification:(NSNotification *)notification {
+    id target = notification.object;
+    if (![target isKindOfClass:NSString.class] || [target length] == 0) {
+        return;
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self launchProfile:(NSString *)target];
+    });
+}
+
+/// 启动已保存 profile（整合包）：选中该 profile 但不覆盖它的 gameDir / 版本
+- (void)launchProfile:(NSString *)profileName {
+    [PLProfiles updateCurrent];
+    NSDictionary *profile = PLProfiles.current.profiles[profileName];
+    if (![profile isKindOfClass:NSDictionary.class]) {
+        [self postState:@"error" message:@"未找到该版本配置" progress:0];
+        return;
+    }
+    NSString *versionId = profile[@"lastVersionId"];
+    if (versionId.length == 0) {
+        [self postState:@"error" message:@"版本配置缺少版本号" progress:0];
+        return;
+    }
+    PLProfiles.current.selectedProfileName = profileName;
+    [PLProfiles.current save];
+    [PLProfiles updateCurrent];
+    [self prepareVersion:versionId profileName:profileName launch:YES];
+}
+
 - (void)installVersion:(NSString *)versionId {
+    [self prepareVersion:versionId profileName:nil launch:self.launchAfterInstall];
+}
+
+- (void)prepareVersion:(NSString *)versionId profileName:(NSString *)profileName launch:(BOOL)launch {
     self.pendingVersionId = versionId;
+    self.pendingProfileName = profileName;
+    self.launchAfterInstall = launch;
     [self postState:@"preparing" message:nil progress:0];
 
     // SurfaceViewController 取 BaseAuthenticator.current.authData[@"username"]，
@@ -145,14 +187,9 @@ static NSString *verseRendererForVersion(NSString *versionId) {
         NSLog(@"[VerseEngine] RAM allocation %ld MB (physical %ld MB)", (long)target, (long)physicalMB);
     }
 
-    [self updateProfileForVersion:versionId];
-
-    // 版本级渲染器覆盖：设置页为单个版本指定渲染器后，启动该版本时生效
-    NSString *rendererOverride = [NSUserDefaults.standardUserDefaults
-        stringForKey:[NSString stringWithFormat:@"verse.versionRenderer.%@", versionId]];
-    if (rendererOverride.length > 0) {
-        setPrefObject(@"video.renderer", rendererOverride);
-        NSLog(@"[VerseEngine] Renderer override for %@: %@", versionId, rendererOverride);
+    // 普通版本：把 (Default) profile 指向该版本；整合包保留自己的 profile 与 gameDir
+    if (profileName.length == 0) {
+        [self updateProfileForVersion:versionId];
     }
 
     if (remoteVersionList.count > 2) {
@@ -278,11 +315,54 @@ static NSString *verseRendererForVersion(NSString *versionId) {
 }
 
 - (void)launchWithMetadata:(NSDictionary *)metadata {
-    // 1.16 及更早（含旧版/Alpha/Beta）没有 LWJGL3 的 ANGLE 路径，必须走 gl4es
-    NSString *versionId = metadata[@"id"];
-    NSString *renderer = verseRendererForVersion(versionId);
+    // 1.16 及更早（含旧版/Alpha/Beta）没有 LWJGL3 的 ANGLE 路径，必须走 gl4es。
+    // 优先级：版本级设置 > 全局设置（非 auto）> 按游戏版本自动选择。
+    NSString *versionId = metadata[@"id"] ?: self.pendingVersionId;
+    NSString *mcBaseId = metadata[@"inheritsFrom"] ?: versionId;
+    NSString *renderer = nil;
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSArray<NSString *> *candidateIds = @[
+        versionId ?: @"",
+        mcBaseId ?: @"",
+        self.pendingVersionId ?: @""
+    ];
+    for (NSString *candidate in candidateIds) {
+        if (candidate.length == 0) {
+            continue;
+        }
+        NSString *value = [defaults stringForKey:
+            [NSString stringWithFormat:@"verse.versionRenderer.%@", candidate]];
+        if (value.length > 0) {
+            renderer = value;
+            break;
+        }
+    }
+    if (renderer.length == 0) {
+        NSString *configured = getPrefObject(@"video.renderer");
+        if (configured.length > 0 && ![configured isEqualToString:@"auto"]) {
+            renderer = configured;
+        }
+    }
+    if (renderer.length == 0) {
+        renderer = verseRendererForVersion(mcBaseId);
+    }
     setPrefObject(@"video.renderer", renderer);
-    NSLog(@"[VerseEngine] renderer for %@ => %@", versionId, renderer);
+    NSLog(@"[VerseEngine] renderer for %@ (base %@) => %@", versionId, mcBaseId, renderer);
+
+    // 整合包实例目录：确保自定 gameDir 存在，避免 Java 侧首次写入失败
+    if (self.pendingProfileName.length > 0) {
+        NSString *profileGameDir = [PLProfiles resolveKeyForCurrentProfile:@"gameDir"];
+        if (profileGameDir.length > 0) {
+            NSString *path = [NSString stringWithFormat:@"%s/instances/%@/%@",
+                getenv("AME_HOME"),
+                getPrefObject(@"general.game_directory"),
+                profileGameDir].stringByStandardizingPath;
+            [NSFileManager.defaultManager createDirectoryAtPath:path
+                                    withIntermediateDirectories:YES
+                                                     attributes:nil
+                                                          error:nil];
+        }
+    }
 
     if (isJITEnabled(false)) {
         [self presentSurfaceWithMetadata:metadata];

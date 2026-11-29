@@ -8,6 +8,9 @@ import com.verse.explorer.app.ui.host.VerseLanService
 import com.verse.explorer.app.ui.host.VerseSkinProvider
 import com.verse.explorer.app.ui.host.VerseSkinService
 import com.verse.explorer.app.ui.host.VerseTransferService
+import com.verse.explorer.app.ui.host.VerseModpackProvider
+import com.verse.explorer.app.ui.host.VerseModpackService
+import com.verse.explorer.app.ui.host.VerseModpackState
 import com.verse.explorer.app.ui.host.VerseTunnelProvider
 import com.verse.explorer.app.ui.host.VerseTunnelService
 import com.verse.explorer.app.ui.host.VerseTunnelState
@@ -342,6 +345,41 @@ internal fun installIosHostServices() {
     com.verse.explorer.app.ui.host.VerseTransferProvider.service = IosTransferService()
     VerseSkinProvider.service = IosSkinService()
     VerseTunnelProvider.service = IosTunnelService()
+    VerseModpackProvider.service = IosModpackService()
+}
+
+/** 整合包：状态由 ObjC 安装链路写入 NSUserDefaults，这里只负责读取 */
+internal class IosModpackService : VerseModpackService {
+    override fun install(title: String, iconUrl: String?, fileUrl: String, fileSize: Long) {
+        hostRequest(
+            "modpack.install",
+            "title" to title,
+            "iconUrl" to (iconUrl ?: ""),
+            "fileUrl" to fileUrl,
+            "fileSize" to fileSize
+        )
+    }
+
+    override fun dismiss() {
+        hostRequest("modpack.dismiss")
+    }
+
+    override fun state(): VerseModpackState {
+        val raw = defaults.stringForKey("verse.modpack.state") ?: return VerseModpackState()
+        val parts = raw.split('\t')
+        val phase = parts.getOrNull(0) ?: "idle"
+        val progress = parts.getOrNull(1)?.toFloatOrNull() ?: -1f
+        return VerseModpackState(
+            visible = phase != "idle",
+            phase = phase,
+            progress = if (progress < 0f) -1f else progress.coerceIn(0f, 1f),
+            title = parts.getOrNull(2) ?: "",
+            iconUrl = parts.getOrNull(3)?.ifBlank { null },
+            status = parts.getOrNull(4) ?: "",
+            error = parts.getOrNull(5)?.ifBlank { null },
+            profileName = parts.getOrNull(6) ?: ""
+        )
+    }
 }
 
 /** 联机隧道：原生层用 sculk Rust 内核（iroh/QUIC），结果写入 NSUserDefaults 后同步读取 */

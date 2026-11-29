@@ -107,6 +107,31 @@ object VerseTunnelProvider {
     var service: VerseTunnelService? = null
 }
 
+/** 整合包下载 / 安装弹窗状态 */
+data class VerseModpackState(
+    val visible: Boolean = false,
+    /** download / install / done / error */
+    val phase: String = "idle",
+    /** -1 表示未知总量 */
+    val progress: Float = -1f,
+    val title: String = "",
+    val iconUrl: String? = null,
+    val status: String = "",
+    val error: String? = null,
+    val profileName: String = ""
+)
+
+/** 整合包安装（复用引擎的 mrpack 安装链路） */
+interface VerseModpackService {
+    fun install(title: String, iconUrl: String?, fileUrl: String, fileSize: Long)
+    fun dismiss()
+    fun state(): VerseModpackState
+}
+
+object VerseModpackProvider {
+    var service: VerseModpackService? = null
+}
+
 /** 传输页平台能力：选择文件、保存位置、点对点收发 */
 interface VerseTransferService {
     fun pickAndSend(
