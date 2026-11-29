@@ -26,4 +26,9 @@ extern void CallbackBridge_pauseGameIfNeed(void);
     CallbackBridge_pauseGameIfNeed();
 }
 
+// 返回 nil：本应用没有需要恢复的 NSUserActivity，避免系统在恢复阶段走 SwiftUI 的断言路径
+- (NSUserActivity *)stateRestorationActivityForScene:(UIScene *)scene {
+    return nil;
+}
+
 @end
