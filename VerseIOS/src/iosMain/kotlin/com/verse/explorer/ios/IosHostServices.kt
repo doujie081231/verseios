@@ -28,7 +28,6 @@ import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.toKString
 import kotlinx.cinterop.usePinned
 import platform.Foundation.NSBundle
-import platform.Foundation.NSDate
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSFileSize
 import platform.Foundation.NSJSONSerialization
@@ -545,7 +544,7 @@ internal class IosFeedbackService : VerseFeedbackService {
         logs: List<VerseFeedbackLog>,
         media: List<Pair<String, ByteArray>>
     ): String? {
-        val ts = (NSDate().timeIntervalSince1970 * 1000).toLong().toString()
+        val ts = (platform.posix.time(null) * 1000L).toString()
         val attachments = buildAttachments(logs, media)
         return FeedbackApi.submit(
             captchaId = captchaId,
