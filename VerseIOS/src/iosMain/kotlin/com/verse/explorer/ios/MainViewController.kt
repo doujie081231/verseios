@@ -26,6 +26,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -41,8 +42,10 @@ import com.verse.explorer.app.launch.LaunchPhase
 import com.verse.explorer.app.launch.LaunchState
 import com.verse.explorer.app.launch.LaunchStep
 import com.verse.explorer.app.ui.components.PcLaunchOverlay
+import com.verse.explorer.app.ui.host.AccountSkinAvatar
 import com.verse.explorer.app.ui.host.InstalledVersionsPage
 import com.verse.explorer.app.ui.home.HomeHubState
+import com.verse.explorer.app.ui.home.LocalHomeAvatar
 import com.verse.explorer.app.ui.home.HomeVersionActions
 import com.verse.explorer.app.ui.home.HomeVersionCardState
 import com.verse.explorer.app.ui.home.HomeVersionCardStatus
@@ -185,6 +188,16 @@ private fun VerseIOSRoot() {
     var lastEngineAction by remember { mutableStateOf("launch") }
     // 安装完成计数：用于刷新「已安装」页签与主页启动卡
     var installTick by remember { mutableStateOf(0) }
+    // 当前账户：主页账户卡片头像使用（进入主页时刷新，账户页切换后即时生效）
+    var homeAccount by remember { mutableStateOf<com.verse.explorer.app.ui.host.VerseAccountUi?>(null) }
+    LaunchedEffect(currentRoute) {
+        if (currentRoute == Screen.Home.route) {
+            homeAccount = runCatching {
+                val list = com.verse.explorer.app.ui.host.VerseAccountProvider.service?.list().orEmpty()
+                list.firstOrNull { it.selected } ?: list.firstOrNull()
+            }.getOrNull()
+        }
+    }
     // 启动即预热版本清单：首次进入资源中心直接命中缓存，避免冷启动请求失败
     LaunchedEffect(Unit) {
         // 先注册引擎状态监听，再做版本清单预热：预热是网络请求，
@@ -291,7 +304,7 @@ private fun VerseIOSRoot() {
         installedVersion ?: "最新正式版"
     }
     val hub = HomeHubState(
-        hasAccount = true,
+        hasAccount = homeAccount != null,
         currentVersion = HomeVersionUi(
             id = launchVersionId,
             displayName = launchDisplayName
@@ -300,8 +313,20 @@ private fun VerseIOSRoot() {
         launching = engineLaunching,
         // 点「当前版本」卡片进入已安装版本页（与 Android 一致）
         onOpenVersions = { currentRoute = INSTALLED_VERSIONS_ROUTE },
+        onGoAccounts = { currentRoute = Screen.Accounts.route },
         onLaunch = { launchTarget(launchVersionId) }
     )
+    // 主页账户头像：平台注入皮肤头实现（离线账户回退内置 Steve）
+    val avatarSlot: (@Composable (Modifier) -> Unit)? = homeAccount?.let { acc ->
+        val slot: @Composable (Modifier) -> Unit = { modifier ->
+            AccountSkinAvatar(
+                account = acc,
+                modifier = modifier,
+                shape = RoundedCornerShape(0.dp)
+            )
+        }
+        slot
+    }
     // 主页版本卡片数据源：已安装版本各生成一张卡片，安装/删除后刷新
     val versionCardsSource = remember { IosHomeVersionCardsSource() }
     LaunchedEffect(installTick) { versionCardsSource.refresh() }
@@ -318,7 +343,8 @@ private fun VerseIOSRoot() {
             Screen.Home.route -> CompositionLocalProvider(
                 LocalHomeHub provides hub,
                 LocalHomeVersionActions provides versionActions,
-                LocalHomeVersionCardsSource provides versionCardsSource
+                LocalHomeVersionCardsSource provides versionCardsSource,
+                LocalHomeAvatar provides avatarSlot
             ) {
                 HomePageContent(gridState = gridState)
             }
