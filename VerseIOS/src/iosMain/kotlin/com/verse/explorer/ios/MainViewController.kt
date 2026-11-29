@@ -177,14 +177,8 @@ private fun VerseIOSRoot() {
     var installTick by remember { mutableStateOf(0) }
     // 启动即预热版本清单：首次进入资源中心直接命中缓存，避免冷启动请求失败
     LaunchedEffect(Unit) {
-        runCatching { VersionManifestRepository.fetch() }
-        val stored = VerseStorageProvider.store?.getString(CURRENT_VERSION_KEY)
-        installedVersion = when {
-            stored == null -> null
-            stored.startsWith("profile:") -> stored
-            VerseEngineBridge.isInstalled(stored) -> stored
-            else -> null
-        } ?: VerseEngineBridge.firstInstalledVersion()
+        // 先注册引擎状态监听，再做版本清单预热：预热是网络请求，
+        // 若放在前面，预热期间引擎回传的 preparing/installed 会被漏掉。
         NSNotificationCenter.defaultCenter.addObserverForName(
             name = "VerseEngineState",
             `object` = null,
@@ -209,6 +203,15 @@ private fun VerseIOSRoot() {
                 engineLaunching = true
             }
         }
+
+        runCatching { VersionManifestRepository.fetch() }
+        val stored = VerseStorageProvider.store?.getString(CURRENT_VERSION_KEY)
+        installedVersion = when {
+            stored == null -> null
+            stored.startsWith("profile:") -> stored
+            VerseEngineBridge.isInstalled(stored) -> stored
+            else -> null
+        } ?: VerseEngineBridge.firstInstalledVersion()
     }
 
     // 结束态（安装完成 / 安装失败）短暂停留后收起遮罩，
