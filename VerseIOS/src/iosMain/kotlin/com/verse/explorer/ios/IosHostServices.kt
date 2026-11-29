@@ -20,7 +20,6 @@ import com.verse.explorer.app.ui.host.VerseTunnelState
 import com.verse.explorer.app.ui.openExternalUrl
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.toKString
-import platform.Foundation.NSData
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSFileSize
 import platform.Foundation.NSJSONSerialization
@@ -444,7 +443,7 @@ internal class IosInstalledVersionService : VerseInstalledVersionService {
     }
 
     private fun readJson(path: String): Map<*, *>? {
-        val data = NSData.dataWithContentsOfFile(path) ?: return null
+        val data = NSFileManager.defaultManager.contentsAtPath(path) ?: return null
         return runCatching {
             NSJSONSerialization.JSONObjectWithData(data, 0uL, null) as? Map<*, *>
         }.getOrNull()
