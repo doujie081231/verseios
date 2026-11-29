@@ -38,6 +38,7 @@ jobs:
       - name: Patch Amethyst for offline installs
         run: |
           git -C third_party/Amethyst-iOS apply --whitespace=nowarn "$GITHUB_WORKSPACE/patches/amethyst-allow-offline-install.patch"
+          git -C third_party/Amethyst-iOS apply --whitespace=nowarn "$GITHUB_WORKSPACE/patches/amethyst-bmclapi-mirror.patch"
 
       - name: Install tools
         run: |

@@ -199,7 +199,7 @@ static NSString *verseRendererForVersion(NSString *versionId) {
 
     [self postState:@"preparing" message:@"正在获取版本清单" progress:0];
     AFHTTPSessionManager *manager = [AFHTTPSessionManager manager];
-    [manager GET:@"https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
+    [manager GET:@"https://bmclapi2.bangbang93.com/mc/game/version_manifest_v2.json"
       parameters:nil
          headers:nil
         progress:nil

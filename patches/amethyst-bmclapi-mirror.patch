@@ -1,0 +1,56 @@
+﻿diff --git a/Natives/MinecraftResourceDownloadTask.m b/Natives/MinecraftResourceDownloadTask.m
+index ee1f40f..6718c9f 100644
+--- a/Natives/MinecraftResourceDownloadTask.m
++++ b/Natives/MinecraftResourceDownloadTask.m
+@@ -10,6 +10,34 @@
+ #import "ios_uikit_bridge.h"
+ #import "utils.h"
+ 
++// Verse: 国内网络直连 Mojang CDN 经常超时，统一改写为 BMCLAPI 镜像
++static NSString *verseMirrorURL(NSString *url) {
++    if (![url isKindOfClass:NSString.class]) {
++        return url;
++    }
++    NSArray<NSString *> *mojangHosts = @[
++        @"https://piston-meta.mojang.com",
++        @"https://launchermeta.mojang.com",
++        @"https://launcher.mojang.com",
++        @"https://piston-data.mojang.com"
++    ];
++    for (NSString *host in mojangHosts) {
++        if ([url hasPrefix:host]) {
++            return [url stringByReplacingOccurrencesOfString:host
++                                                   withString:@"https://bmclapi2.bangbang93.com"];
++        }
++    }
++    if ([url hasPrefix:@"https://libraries.minecraft.net"]) {
++        return [url stringByReplacingOccurrencesOfString:@"https://libraries.minecraft.net"
++                                               withString:@"https://bmclapi2.bangbang93.com/maven"];
++    }
++    if ([url hasPrefix:@"https://resources.download.minecraft.net"]) {
++        return [url stringByReplacingOccurrencesOfString:@"https://resources.download.minecraft.net"
++                                               withString:@"https://bmclapi2.bangbang93.com/assets"];
++    }
++    return url;
++}
++
+ @interface MinecraftResourceDownloadTask ()
+ @property AFURLSessionManager* manager;
+ @end
+@@ -40,7 +68,7 @@
+     }
+ 
+     NSString *name = altName ?: path.lastPathComponent;
+-    NSURLRequest *request = [NSURLRequest requestWithURL:[NSURL URLWithString:url]];
++    NSURLRequest *request = [NSURLRequest requestWithURL:[NSURL URLWithString:verseMirrorURL(url)]];
+     __block NSProgress *progress;
+     __block NSURLSessionDownloadTask *task = [self.manager downloadTaskWithRequest:request progress:nil
+     destination:^NSURL * _Nonnull(NSURL * _Nonnull targetPath, NSURLResponse * _Nonnull response) {
+@@ -300,6 +328,7 @@
+ }
+ 
+ - (void)finishDownloadWithErrorString:(NSString *)error {
++    NSLog(@"[MCDL] FINAL ERROR: %@", error);
+     [self.progress cancel];
+     [self.manager invalidateSessionCancelingTasks:YES resetSession:YES];
+     showDialog(localize(@"Error", nil), error);
