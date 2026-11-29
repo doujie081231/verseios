@@ -44,6 +44,7 @@ import com.verse.explorer.app.launch.LaunchStep
 import com.verse.explorer.app.ui.components.PcLaunchOverlay
 import com.verse.explorer.app.ui.host.AccountSkinAvatar
 import com.verse.explorer.app.ui.host.InstalledVersionsPage
+import com.verse.explorer.app.ui.host.VerseFeedbackPage
 import com.verse.explorer.app.ui.home.HomeHubState
 import com.verse.explorer.app.ui.home.LocalHomeAvatar
 import com.verse.explorer.app.ui.home.HomeVersionActions
@@ -357,7 +358,7 @@ private fun VerseIOSRoot() {
                 onInstallVersion = { id -> installTarget(id) },
                 onOpenSettingsVersion = { currentRoute = VERSION_SETTINGS_ROUTE }
             )
-            Screen.Console.route -> IosConsolePage()
+            Screen.Console.route -> VerseFeedbackPage()
             Screen.Accounts.route -> VerseAccountsPage()
             Screen.Settings.route -> VerseSettingsPage()
             Screen.Lan.route -> VerseLanPage()

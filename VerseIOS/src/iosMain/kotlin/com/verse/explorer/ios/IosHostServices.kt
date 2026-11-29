@@ -4,6 +4,9 @@ import com.verse.explorer.app.ui.host.VerseAccountService
 import com.verse.explorer.app.ui.host.VerseAccountUi
 import com.verse.explorer.app.ui.host.VerseEngineSettings
 import com.verse.explorer.app.ui.host.VerseEngineSettingsService
+import com.verse.explorer.app.ui.host.VerseFeedbackLog
+import com.verse.explorer.app.ui.host.VerseFeedbackProvider
+import com.verse.explorer.app.ui.host.VerseFeedbackService
 import com.verse.explorer.app.ui.host.VerseInstalledVersionProvider
 import com.verse.explorer.app.ui.host.VerseInstalledVersionService
 import com.verse.explorer.app.ui.host.VerseInstalledVersionUi
@@ -19,11 +22,13 @@ import com.verse.explorer.app.ui.host.VerseTunnelService
 import com.verse.explorer.app.ui.host.VerseTunnelState
 import com.verse.explorer.app.ui.VerseAssetProvider
 import com.verse.explorer.app.ui.openExternalUrl
+import com.verse.explorer.shared.feedback.FeedbackApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.toKString
 import kotlinx.cinterop.usePinned
 import platform.Foundation.NSBundle
+import platform.Foundation.NSDate
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSFileSize
 import platform.Foundation.NSJSONSerialization
@@ -31,6 +36,7 @@ import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSNumber
 import platform.Foundation.NSOperationQueue
 import platform.Foundation.NSUserDefaults
+import platform.UIKit.UIDevice
 import platform.posix.getenv
 
 /** 当前启动版本在 NSUserDefaults 中的键（与共享层 VerseStorageProvider 的 "verse." 前缀配合） */
@@ -478,6 +484,171 @@ private fun loadBundleAsset(path: String): ByteArray? {
     return out
 }
 
+/**
+ * 问题反馈：日志采集 / 截图选择（UIDocumentPicker，通过 ObjC 桥）/
+ * 验证码、签名与提交由共享层 [FeedbackApi] 完成，保证与 Android 同一协议。
+ */
+@OptIn(ExperimentalForeignApi::class)
+internal class IosFeedbackService : VerseFeedbackService {
+
+    private val fm: NSFileManager get() = NSFileManager.defaultManager
+    private var cachedSignKey: String? = null
+
+    private suspend fun fetchSignKeyCached(): String =
+        cachedSignKey ?: FeedbackApi.fetchSignKey().also { cachedSignKey = it }
+
+    override fun envRows(): List<Pair<String, String>> {
+        val short = (NSBundle.mainBundle.infoDictionary?.get("CFBundleShortVersionString") as? String) ?: "1.0.0"
+        val device = UIDevice.currentDevice
+        return listOf(
+            "启动器版本" to "VerseExplorer $short",
+            "操作系统" to "${device.systemName} ${device.systemVersion} · ${device.model}",
+            "Java" to "内置运行时（Amethyst）"
+        )
+    }
+
+    override suspend fun fetchCaptcha(): Pair<String, String> {
+        val captcha = FeedbackApi.fetchCaptcha()
+        return captcha.id to captcha.svg
+    }
+
+    override suspend fun fetchSignKey(): String = FeedbackApi.fetchSignKey()
+
+    override suspend fun collectLogs(category: String): List<VerseFeedbackLog> =
+        logFiles(category).map { VerseFeedbackLog(it.name, it.size) }
+
+    override fun pickMedia(onPicked: (List<Pair<String, ByteArray>>) -> Unit) {
+        HostEvents.once("feedback.media") { info ->
+            val raw = info.text("items")
+            val picked = raw.split('\n').filter { it.isNotBlank() }.mapNotNull { line ->
+                val parts = line.split('\t')
+                if (parts.size < 2) return@mapNotNull null
+                val path = parts[0]
+                val name = parts[1]
+                val data = fm.contentsAtPath(path) ?: return@mapNotNull null
+                name to data.toByteArray()
+            }
+            onPicked(picked)
+        }
+        hostRequest("feedback.pickMedia")
+    }
+
+    override suspend fun submit(
+        captchaId: String,
+        captchaInput: String,
+        category: String,
+        categoryLabel: String,
+        title: String,
+        description: String,
+        contact: String,
+        env: String,
+        logs: List<VerseFeedbackLog>,
+        media: List<Pair<String, ByteArray>>
+    ): String? {
+        val ts = (NSDate().timeIntervalSince1970 * 1000).toLong().toString()
+        val attachments = buildAttachments(logs, media)
+        return FeedbackApi.submit(
+            captchaId = captchaId,
+            captchaInput = captchaInput,
+            categoryLabel = categoryLabel,
+            title = title,
+            description = description,
+            contact = contact,
+            signKey = fetchSignKeyCached(),
+            env = env,
+            ts = ts,
+            nonce = FeedbackApi.randomNonce(),
+            attachments = attachments
+        )
+    }
+
+    override fun openSite() {
+        openExternalUrl("https://verselauncher.cn")
+    }
+
+    // ---- 日志 ----
+
+    private data class LogFile(val path: String, val name: String, val size: Long)
+
+    private fun logFiles(category: String): List<LogFile> {
+        val home = getenv("AME_HOME")?.toKString() ?: return emptyList()
+        val dirs = listOf(
+            home,
+            "$home/instances/default/logs",
+            "$home/instances/default/crash-reports"
+        )
+        val out = mutableListOf<LogFile>()
+        for (dir in dirs) {
+            val names = (fm.contentsOfDirectoryAtPath(dir, null) as? List<*>)?.filterIsInstance<String>().orEmpty()
+            for (name in names) {
+                val path = "$dir/$name"
+                val attrs = fm.attributesOfItemAtPath(path, null) ?: continue
+                if ((attrs["NSFileType"] as? String) != "NSFileTypeRegular") continue
+                val size = (attrs[NSFileSize] as? NSNumber)?.longLongValue ?: 0L
+                if (size <= 0L || size > 20L * 1024 * 1024) continue
+                val isMain = name.startsWith("latest") || name.startsWith("hs_err") ||
+                    name.startsWith("download") || name.startsWith("crash-") ||
+                    name.startsWith("debug") || name == "latest.log"
+                val keep = isMain || (category == "launch" && name.endsWith(".log"))
+                if (keep) out += LogFile(path, name, size)
+            }
+        }
+        // 与 Android 一致：hs_err 优先，其次按名称倒序（latest 在前的文件更新）
+        return out.sortedWith(
+            compareByDescending<LogFile> { if (it.name.startsWith("hs_err")) 1 else 0 }
+                .thenByDescending { it.name }
+        ).take(8)
+    }
+
+    private fun buildAttachments(
+        logs: List<VerseFeedbackLog>,
+        media: List<Pair<String, ByteArray>>
+    ): List<Pair<String, ByteArray>> {
+        var budget = 3 * 1024 * 1024
+        val out = mutableListOf<Pair<String, ByteArray>>()
+        val byName = (logFiles("launch") + logFiles("download")).associateBy { it.name }
+        for (log in logs) {
+            if (out.size >= 10 || budget <= 0) break
+            val file = byName[log.name] ?: continue
+            val limit = minOf(700 * 1024, budget)
+            val data = readSliced(file.path, file.name.startsWith("hs_err"), limit) ?: continue
+            budget -= data.size
+            val uploadName = if (file.name.endsWith(".log")) file.name + ".txt" else file.name
+            out += uploadName to data
+        }
+        for ((name, bytes) in media) {
+            if (out.size >= 10 || budget <= 0) break
+            val data = if (bytes.size > budget) bytes.copyOfRange(bytes.size - budget, bytes.size) else bytes
+            budget -= data.size
+            out += name to data
+        }
+        return out
+    }
+
+    private fun readSliced(path: String, head: Boolean, limit: Int): ByteArray? {
+        val data = fm.contentsAtPath(path) ?: return null
+        val bytes = data.toByteArray()
+        if (bytes.size <= limit) return bytes
+        return if (head) {
+            bytes.copyOfRange(0, limit) + "\n[日志较大，仅保留开头 ${limit / 1024}KB]\n".encodeToByteArray()
+        } else {
+            "[日志较大，仅保留末尾 ${limit / 1024}KB]\n".encodeToByteArray() +
+                bytes.copyOfRange(bytes.size - limit, bytes.size)
+        }
+    }
+}
+
+@OptIn(ExperimentalForeignApi::class)
+private fun platform.Foundation.NSData.toByteArray(): ByteArray {
+    val length = this.length.toInt()
+    if (length <= 0) return ByteArray(0)
+    val out = ByteArray(length)
+    out.usePinned { pinned ->
+        platform.posix.memcpy(pinned.addressOf(0), this.bytes, this.length)
+    }
+    return out
+}
+
 /** 启动时注入所有宿主服务，供共享页面使用 */
 internal fun installIosHostServices() {
     // 共享层读取内置图片资源（版本图标、加载器徽章、默认皮肤）
@@ -490,6 +661,7 @@ internal fun installIosHostServices() {
     VerseSkinProvider.service = IosSkinService()
     VerseTunnelProvider.service = IosTunnelService()
     VerseModpackProvider.service = IosModpackService()
+    VerseFeedbackProvider.service = IosFeedbackService()
 }
 
 /** 整合包：状态由 ObjC 安装链路写入 NSUserDefaults，这里只负责读取 */

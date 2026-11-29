@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -148,30 +149,36 @@ fun VerseAccountsPage() {
                 HorizontalPager(
                     state = pagerState,
                     modifier = Modifier.weight(1f).fillMaxWidth(),
-                    contentPadding = PaddingValues(horizontal = 56.dp),
-                    pageSpacing = 18.dp
+                    contentPadding = PaddingValues(horizontal = 32.dp),
+                    pageSpacing = 16.dp
                 ) { page ->
-                    if (page == 0) {
-                        AddAccountCard(onClick = { showAdd = true })
-                    } else {
-                        val account = accounts[page - 1]
-                        AccountCard(
-                            account = account,
-                            selected = account.selected,
-                            onClick = {
-                                if (account.selected) {
-                                    selectedDetail = account
-                                } else if (!busy) {
-                                    busy = true
-                                    message = null
-                                    service?.select(account.username) { ok, error ->
-                                        busy = false
-                                        message = if (ok) "已切换到 ${account.username}" else error
-                                        refresh()
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        val cardModifier = Modifier
+                            .width(272.dp)
+                            .fillMaxHeight(0.92f)
+                        if (page == 0) {
+                            AddAccountCard(modifier = cardModifier, onClick = { showAdd = true })
+                        } else {
+                            val account = accounts[page - 1]
+                            AccountCard(
+                                account = account,
+                                selected = account.selected,
+                                modifier = cardModifier,
+                                onClick = {
+                                    if (account.selected) {
+                                        selectedDetail = account
+                                    } else if (!busy) {
+                                        busy = true
+                                        message = null
+                                        service?.select(account.username) { ok, error ->
+                                            busy = false
+                                            message = if (ok) "已切换到 ${account.username}" else error
+                                            refresh()
+                                        }
                                     }
                                 }
-                            }
-                        )
+                            )
+                        }
                     }
                 }
                 Text(
@@ -242,14 +249,19 @@ fun VerseAccountsPage() {
 
 /** 账号卡片：头像 + 用户名 + 选中时的类型胶囊（与 Android 同一版式） */
 @Composable
-private fun AccountCard(account: VerseAccountUi, selected: Boolean, onClick: () -> Unit) {
+private fun AccountCard(
+    account: VerseAccountUi,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
     val typeLabel = when (account.type) {
         "microsoft" -> "微软账户"
         "authlib" -> "外置登录"
         else -> "离线账户"
     }
     Surface(
-        modifier = Modifier.fillMaxSize().clickable(onClick = onClick),
+        modifier = modifier.clickable(onClick = onClick),
         shape = RoundedCornerShape(24.dp),
         color = VerseColors.PcBgCard,
         border = BorderStroke(
@@ -264,13 +276,13 @@ private fun AccountCard(account: VerseAccountUi, selected: Boolean, onClick: () 
         ) {
             AccountSkinAvatar(
                 account = account,
-                modifier = Modifier.size(110.dp),
-                shape = RoundedCornerShape(28.dp)
+                modifier = Modifier.size(96.dp),
+                shape = RoundedCornerShape(24.dp)
             )
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(14.dp))
             Text(
                 text = account.username,
-                fontSize = if (selected) 20.sp else 16.sp,
+                fontSize = if (selected) 18.sp else 15.sp,
                 fontWeight = FontWeight.Bold,
                 color = VerseColors.PcTextPrimary,
                 maxLines = 1,
@@ -304,9 +316,9 @@ private fun AccountCard(account: VerseAccountUi, selected: Boolean, onClick: () 
 }
 
 @Composable
-private fun AddAccountCard(onClick: () -> Unit) {
+private fun AddAccountCard(modifier: Modifier = Modifier, onClick: () -> Unit) {
     Surface(
-        modifier = Modifier.fillMaxSize().clickable(onClick = onClick),
+        modifier = modifier.clickable(onClick = onClick),
         shape = RoundedCornerShape(24.dp),
         color = VerseColors.PcBgTertiary,
         border = BorderStroke(1.dp, VerseColors.PcBorder)
@@ -320,19 +332,19 @@ private fun AddAccountCard(onClick: () -> Unit) {
                 Icons.Filled.Add,
                 contentDescription = null,
                 tint = VerseColors.PcAccent,
-                modifier = Modifier.size(56.dp)
+                modifier = Modifier.size(44.dp)
             )
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(10.dp))
             Text(
                 "添加账号",
-                fontSize = 18.sp,
+                fontSize = 16.sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = VerseColors.PcTextSecondary
             )
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(4.dp))
             Text(
                 "微软 / 离线登录",
-                fontSize = 12.sp,
+                fontSize = 11.sp,
                 color = VerseColors.PcTextMuted
             )
         }

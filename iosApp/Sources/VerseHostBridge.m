@@ -1,5 +1,6 @@
 #import <UIKit/UIKit.h>
 #import <AuthenticationServices/AuthenticationServices.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <ifaddrs.h>
 #import <arpa/inet.h>
 #import <net/if.h>
@@ -21,7 +22,7 @@ static NSString *const kVerseHostEvent = @"VerseHostEvent";
 /// 设置读写、账户管理、局域网信息、日志分享。
 /// 请求通过 NSNotificationCenter 同步回填（Kotlin 侧传入 NSMutableDictionary 作为 userInfo），
 /// 需要弹窗/网络等异步动作则通过 VerseHostEvent 回传结果。
-@interface VerseHostBridge : NSObject <ASWebAuthenticationPresentationContextProviding>
+@interface VerseHostBridge : NSObject <ASWebAuthenticationPresentationContextProviding, UIDocumentPickerDelegate>
 @property(nonatomic) ASWebAuthenticationSession *authSession;
 + (instancetype)shared;
 @end
@@ -91,6 +92,10 @@ static void verse_post_event(NSDictionary *info) {
         [self handleDeleteAccount:info];
     } else if ([action isEqualToString:@"profiles.list"]) {
         [self handleProfilesList];
+    } else if ([action isEqualToString:@"feedback.pickMedia"]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self handlePickMedia];
+        });
     } else if ([action isEqualToString:@"accounts.microsoft"]) {
         dispatch_async(dispatch_get_main_queue(), ^{
             [self handleMicrosoftLogin];
@@ -252,8 +257,9 @@ static void verse_post_event(NSDictionary *info) {
 }
 
 - (void)handleCreateOffline:(NSMutableDictionary *)info {
-    NSString *name = info[@"username"];
-    if (![name isKindOfClass:NSString.class] || name.length < 3 || name.length > 16) {
+    NSString *name = [info[@"username"] isKindOfClass:NSString.class] ? info[@"username"] : nil;
+    NSLog(@"[VerseAccounts] createOffline name=%@", name ?: @"<nil>");
+    if (name.length < 3 || name.length > 16) {
         verse_post_event(@{
             @"action": @"accounts.changed",
             @"success": @NO,
@@ -261,17 +267,27 @@ static void verse_post_event(NSDictionary *info) {
         });
         return;
     }
-    LocalAuthenticator *auth = [[LocalAuthenticator alloc] initWithInput:name];
-    [auth loginWithCallback:^(id status, BOOL success) {
-        if (success) {
-            setPrefObject(@"internal.selected_account", name);
-        }
-        verse_post_event(@{
-            @"action": @"accounts.changed",
-            @"success": @(success),
-            @"message": success ? @"" : (status ? [status description] : @"创建失败")
-        });
-    }];
+    // 直接写标准离线账户文件，避免依赖 LocalAuthenticator 的内部状态
+    NSString *dir = [self accountsDir];
+    [[NSFileManager defaultManager] createDirectoryAtPath:dir
+                              withIntermediateDirectories:YES
+                                               attributes:nil
+                                                    error:nil];
+    NSString *path = [dir stringByAppendingPathComponent:[name stringByAppendingString:@".json"]];
+    NSDictionary *data = @{
+        @"username": name,
+        @"profileId": @"00000000-0000-0000-0000-000000000000"
+    };
+    NSError *error = saveJSONToFile(data, path);
+    NSLog(@"[VerseAccounts] createOffline write %@ error=%@", path, error);
+    if (error == nil) {
+        setPrefObject(@"internal.selected_account", name);
+    }
+    verse_post_event(@{
+        @"action": @"accounts.changed",
+        @"success": @(error == nil),
+        @"message": error ? error.localizedDescription : @""
+    });
 }
 
 - (void)handleSelectAccount:(NSMutableDictionary *)info {
@@ -452,6 +468,39 @@ static void verse_post_event(NSDictionary *info) {
     controller.popoverPresentationController.sourceRect = CGRectMake(
         presenter.view.bounds.size.width / 2, presenter.view.bounds.size.height / 2, 1, 1);
     [presenter presentViewController:controller animated:YES completion:nil];
+}
+
+#pragma mark - 反馈截图/视频选择
+
+- (void)handlePickMedia {
+    UIDocumentPickerViewController *picker =
+        [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeImage, UTTypeMovie]
+                                                                    asCopy:YES];
+    picker.allowsMultipleSelection = YES;
+    picker.delegate = self;
+    [[self presentingController] presentViewController:picker animated:YES completion:nil];
+}
+
+- (void)documentPicker:(UIDocumentPickerViewController *)controller
+    didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    NSMutableArray<NSString *> *lines = [NSMutableArray array];
+    for (NSURL *url in urls) {
+        NSString *path = url.path;
+        if (path.length == 0) continue;
+        NSError *error = nil;
+        NSDictionary *attrs = [NSFileManager.defaultManager attributesOfItemAtPath:path error:&error];
+        if (error != nil) continue;
+        unsigned long long size = [attrs[NSFileSize] unsignedLongLongValue];
+        if (size == 0 || size > 20ULL * 1024 * 1024) continue;
+        NSString *name = url.lastPathComponent ?: @"attachment";
+        [lines addObject:[NSString stringWithFormat:@"%@\t%@\t%llu", path, name, size]];
+    }
+    verse_post_event(@{@"action": @"feedback.media",
+                       @"items": [lines componentsJoinedByString:@"\n"]});
+}
+
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
+    verse_post_event(@{@"action": @"feedback.media", @"items": @""});
 }
 
 #pragma mark - ASWebAuthenticationPresentationContextProviding
