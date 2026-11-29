@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PageSize
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -45,6 +46,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -57,6 +59,7 @@ import com.verse.explorer.app.ui.components.PcButton
 import com.verse.explorer.app.ui.components.PcButtonVariant
 import com.verse.explorer.app.ui.resources.RemoteImageLoader
 import com.verse.explorer.app.ui.theme.VerseColors
+import kotlin.math.absoluteValue
 import kotlin.math.roundToInt
 
 /**
@@ -146,16 +149,26 @@ fun VerseAccountsPage() {
             } else {
                 val pageCount = accounts.size + 1
                 val pagerState = rememberPagerState(pageCount = { pageCount })
+                // 与 Android 一致：卡片固定 180x240，页间距 24；中间卡放大到 1.12，两侧缩小变暗
                 HorizontalPager(
                     state = pagerState,
                     modifier = Modifier.weight(1f).fillMaxWidth(),
-                    contentPadding = PaddingValues(horizontal = 32.dp),
-                    pageSpacing = 16.dp
+                    pageSize = PageSize.Fixed(204.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    pageSpacing = 12.dp
                 ) { page ->
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        val offset = (
+                            pagerState.currentPage - page + pagerState.currentPageOffsetFraction
+                            ).absoluteValue.coerceIn(0f, 1f)
                         val cardModifier = Modifier
-                            .width(272.dp)
-                            .fillMaxHeight(0.92f)
+                            .size(width = 180.dp, height = 240.dp)
+                            .graphicsLayer {
+                                val scale = 1.12f - 0.12f * offset
+                                scaleX = scale
+                                scaleY = scale
+                                alpha = 1f - 0.45f * offset
+                            }
                         if (page == 0) {
                             AddAccountCard(modifier = cardModifier, onClick = { showAdd = true })
                         } else {
@@ -270,26 +283,26 @@ private fun AccountCard(
         )
     ) {
         Column(
-            modifier = Modifier.fillMaxSize().padding(20.dp),
+            modifier = Modifier.fillMaxSize().padding(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
             AccountSkinAvatar(
                 account = account,
-                modifier = Modifier.size(96.dp),
-                shape = RoundedCornerShape(24.dp)
+                modifier = Modifier.size(110.dp),
+                shape = RoundedCornerShape(28.dp)
             )
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(16.dp))
             Text(
                 text = account.username,
-                fontSize = if (selected) 18.sp else 15.sp,
-                fontWeight = FontWeight.Bold,
+                fontSize = if (selected) 20.sp else 16.sp,
+                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Bold,
                 color = VerseColors.PcTextPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             if (selected) {
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(6.dp))
                 Surface(
                     shape = RoundedCornerShape(999.dp),
                     color = VerseColors.PcAccent
@@ -303,7 +316,7 @@ private fun AccountCard(
                     )
                 }
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(6.dp))
             Text(
                 text = account.detail.ifBlank { typeLabel },
                 fontSize = 11.sp,
@@ -332,12 +345,12 @@ private fun AddAccountCard(modifier: Modifier = Modifier, onClick: () -> Unit) {
                 Icons.Filled.Add,
                 contentDescription = null,
                 tint = VerseColors.PcAccent,
-                modifier = Modifier.size(44.dp)
+                modifier = Modifier.size(60.dp)
             )
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(14.dp))
             Text(
                 "添加账号",
-                fontSize = 16.sp,
+                fontSize = 18.sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = VerseColors.PcTextSecondary
             )
@@ -576,7 +589,7 @@ private fun AddAccountDialog(
 
                 if (type == "offline") {
                     Text(
-                        "离线账户名称 3-16 个字符",
+                        "只能使用字母、数字、下划线，长度 1-16",
                         fontSize = 12.sp,
                         color = VerseColors.PcTextSecondary
                     )
@@ -607,12 +620,13 @@ private fun AddAccountDialog(
                 onClick = {
                     error = null
                     if (type == "offline") {
-                        if (offlineName.length < 3) {
-                            error = "名称至少 3 个字符"
+                        val name = offlineName.trim()
+                        if (!name.matches(Regex("^[A-Za-z0-9_]{1,16}$"))) {
+                            error = "用户名只能包含字母、数字、下划线，长度 1-16"
                             return@TextButton
                         }
                         localBusy = true
-                        service?.createOffline(offlineName) { ok, text ->
+                        service?.createOffline(name) { ok, text ->
                             localBusy = false
                             if (ok) onResult(true, text ?: "已添加离线账户") else error = text ?: "添加失败"
                         }

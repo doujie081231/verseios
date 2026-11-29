@@ -257,13 +257,19 @@ static void verse_post_event(NSDictionary *info) {
 }
 
 - (void)handleCreateOffline:(NSMutableDictionary *)info {
-    NSString *name = [info[@"username"] isKindOfClass:NSString.class] ? info[@"username"] : nil;
+    NSString *raw = [info[@"username"] isKindOfClass:NSString.class] ? info[@"username"] : nil;
+    NSString *name = [raw stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     NSLog(@"[VerseAccounts] createOffline name=%@", name ?: @"<nil>");
-    if (name.length < 3 || name.length > 16) {
+    // 与 Android 一致：字母/数字/下划线，1-16 位
+    NSCharacterSet *allowed = [NSCharacterSet characterSetWithCharactersInString:
+                               @"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"];
+    BOOL invalid = name.length == 0 || name.length > 16 ||
+        [name rangeOfCharacterFromSet:allowed.invertedSet].location != NSNotFound;
+    if (invalid) {
         verse_post_event(@{
             @"action": @"accounts.changed",
             @"success": @NO,
-            @"message": @"名称需为 3-16 个字符"
+            @"message": @"用户名只能包含字母、数字、下划线，长度 1-16"
         });
         return;
     }
