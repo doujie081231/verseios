@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -65,6 +66,7 @@ fun InstalledVersionsPage(
     refreshKey: Int,
     onInstall: () -> Unit,
     onOpenSettings: (String) -> Unit,
+    onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val service = VerseInstalledVersionProvider.service
@@ -98,6 +100,14 @@ fun InstalledVersionsPage(
                 text = "安装",
                 iconSize = 18.dp
             )
+            if (onBack != null) {
+                IconTextButton(
+                    onClick = onBack,
+                    imageVector = Icons.Filled.Close,
+                    text = "返回",
+                    iconSize = 18.dp
+                )
+            }
         }
         Text(
             text = "共 ${all.size} 个版本，点击卡片切换启动版本",

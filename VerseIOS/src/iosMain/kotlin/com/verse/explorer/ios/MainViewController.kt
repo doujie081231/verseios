@@ -135,6 +135,9 @@ import platform.UIKit.UIViewController
 /** 版本设置伪路由：不属于一级页签，返回时回到主页 */
 private const val VERSION_SETTINGS_ROUTE = "version_settings"
 
+/** 已安装版本页伪路由：主页点当前版本卡片进入 */
+private const val INSTALLED_VERSIONS_ROUTE = "installed_versions"
+
 fun MainViewController(): UIViewController {
     // 主页布局持久化：iOS 使用 NSUserDefaults，键名与 Android 语义一致
     VerseStorageProvider.store = UserDefaultsKeyValueStore()
@@ -295,8 +298,8 @@ private fun VerseIOSRoot() {
         ),
         currentVersionId = launchVersionId,
         launching = engineLaunching,
-        // 点「当前版本」卡片进入资源中心的版本下载页，可选择具体版本安装
-        onOpenVersions = { currentRoute = Screen.Resources.route },
+        // 点「当前版本」卡片进入已安装版本页（与 Android 一致）
+        onOpenVersions = { currentRoute = INSTALLED_VERSIONS_ROUTE },
         onLaunch = { launchTarget(launchVersionId) }
     )
     // 主页版本卡片数据源：已安装版本各生成一张卡片，安装/删除后刷新
@@ -333,6 +336,12 @@ private fun VerseIOSRoot() {
             Screen.Settings.route -> VerseSettingsPage()
             Screen.Lan.route -> VerseLanPage()
             Screen.Transfer.route -> VerseTransferPage()
+            INSTALLED_VERSIONS_ROUTE -> InstalledVersionsPage(
+                refreshKey = installTick,
+                onInstall = { currentRoute = Screen.Resources.route },
+                onOpenSettings = { currentRoute = VERSION_SETTINGS_ROUTE },
+                onBack = { currentRoute = Screen.Home.route }
+            )
             VERSION_SETTINGS_ROUTE -> VerseVersionSettingsPage(
                 installedVersions = VerseEngineBridge.installedVersions(),
                 onLaunch = { id -> launchTarget(id) },

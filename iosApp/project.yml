@@ -35,6 +35,13 @@ targets:
       # iOS 26+ JIT：StikDebug 需要 Universal JIT 脚本（base64 通过 stikjit URL 传递）
       - path: ../third_party/Amethyst-iOS/Natives/resources/UniversalJIT26.js
       - path: ../third_party/Amethyst-iOS/Natives/resources/UniversalJIT26Extension.js
+      # 版本/加载器图标与默认皮肤：与 Android assets 保持同样的 icons/、skins/ 路径
+      - path: ../VerseApp/src/main/assets/icons
+        type: folder
+        buildPhase: resources
+      - path: ../VerseApp/src/main/assets/skins
+        type: folder
+        buildPhase: resources
       # 只编译源码，避免 README/LICENSE 等文档被当作资源重复拷贝
       - path: ../third_party/Amethyst-iOS/Natives/external/fishhook/fishhook.c
       - path: ../third_party/Amethyst-iOS/Natives/external/ballpa1n/HostManager.c

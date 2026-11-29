@@ -17,9 +17,13 @@ import com.verse.explorer.app.ui.host.VerseModpackState
 import com.verse.explorer.app.ui.host.VerseTunnelProvider
 import com.verse.explorer.app.ui.host.VerseTunnelService
 import com.verse.explorer.app.ui.host.VerseTunnelState
+import com.verse.explorer.app.ui.VerseAssetProvider
 import com.verse.explorer.app.ui.openExternalUrl
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.toKString
+import kotlinx.cinterop.usePinned
+import platform.Foundation.NSBundle
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSFileSize
 import platform.Foundation.NSJSONSerialization
@@ -457,8 +461,27 @@ internal class IosInstalledVersionService : VerseInstalledVersionService {
     }
 }
 
+/**
+ * 读取 App 包内资源（icons/、skins/ 等由 project.yml 以文件夹资源形式打包）。
+ * 共享层的 AssetIconCache 依赖这个入口解码版本图标与加载器徽章。
+ */
+@OptIn(ExperimentalForeignApi::class)
+private fun loadBundleAsset(path: String): ByteArray? {
+    val full = NSBundle.mainBundle.bundlePath + "/" + path
+    val data = NSFileManager.defaultManager.contentsAtPath(full) ?: return null
+    val length = data.length.toInt()
+    if (length <= 0) return null
+    val out = ByteArray(length)
+    out.usePinned { pinned ->
+        platform.posix.memcpy(pinned.addressOf(0), data.bytes, data.length)
+    }
+    return out
+}
+
 /** 启动时注入所有宿主服务，供共享页面使用 */
 internal fun installIosHostServices() {
+    // 共享层读取内置图片资源（版本图标、加载器徽章、默认皮肤）
+    VerseAssetProvider.loader = { path -> loadBundleAsset(path) }
     com.verse.explorer.app.ui.host.VerseAccountProvider.service = IosAccountService()
     VerseInstalledVersionProvider.service = IosInstalledVersionService()
     com.verse.explorer.app.ui.host.VerseEngineSettingsProvider.service = IosEngineSettingsService()

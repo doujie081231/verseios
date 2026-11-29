@@ -1,12 +1,13 @@
 package com.verse.explorer.app.ui.host
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,9 +16,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -26,10 +26,8 @@ import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Palette
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -43,22 +41,27 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.verse.explorer.app.ui.components.AssetIconCache
 import com.verse.explorer.app.ui.components.PageHeader
 import com.verse.explorer.app.ui.components.PcButton
 import com.verse.explorer.app.ui.components.PcButtonVariant
 import com.verse.explorer.app.ui.resources.RemoteImageLoader
 import com.verse.explorer.app.ui.theme.VerseColors
+import kotlin.math.roundToInt
 
 /**
- * 账户页（对齐 Android 的账号卡片设计）：
- * 顶部标题 + 横滑账户卡片（选中状态、头像、类型）+ 末尾添加卡片；
- * 点卡片进入详情，可设为当前账户、打开皮肤库或删除。
+ * 账户页（对齐 Android 的账号卡片）：
+ * 全屏横滑卡片 + 最左侧「添加账号」卡片；选中卡点开详情，
+ * 未选中卡点一下直接切换。头像从完整皮肤裁剪头部（含帽子层）绘制。
  */
 @Composable
 fun VerseAccountsPage() {
@@ -108,25 +111,22 @@ fun VerseAccountsPage() {
             onDelete = { pendingDelete = it }
         )
     } else {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 20.dp, vertical = 14.dp)
-        ) {
-            PageHeader(title = "账户") {
-                PcButton(
-                    text = "添加账户",
-                    onClick = { showAdd = true },
-                    variant = PcButtonVariant.OUTLINE,
-                    icon = Icons.Filled.Add
+        Column(modifier = Modifier.fillMaxSize()) {
+            Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp)) {
+                PageHeader(title = "账户") {
+                    PcButton(
+                        text = "添加账户",
+                        onClick = { showAdd = true },
+                        variant = PcButtonVariant.OUTLINE,
+                        icon = Icons.Filled.Add
+                    )
+                }
+                Text(
+                    text = "离线账户可直接进入游戏；微软账户可使用正版皮肤与服务器",
+                    fontSize = 13.sp,
+                    color = VerseColors.PcTextSecondary
                 )
             }
-            Text(
-                text = "离线账户可直接进入游戏；微软账户可使用正版皮肤与服务器",
-                fontSize = 13.sp,
-                color = VerseColors.PcTextSecondary
-            )
-            Spacer(Modifier.height(18.dp))
 
             if (service == null) {
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -139,42 +139,58 @@ fun VerseAccountsPage() {
                         Spacer(Modifier.height(6.dp))
                         Text("先添加一个离线账户，或登录微软账户", fontSize = 12.sp, color = VerseColors.PcTextMuted)
                         Spacer(Modifier.height(16.dp))
-                        PcButton(
-                            text = "添加账户",
-                            onClick = { showAdd = true },
-                            icon = Icons.Filled.Add
-                        )
+                        PcButton(text = "添加账户", onClick = { showAdd = true }, icon = Icons.Filled.Add)
                     }
                 }
             } else {
-                LazyRow(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    items(accounts, key = { it.id }) { account ->
+                val pageCount = accounts.size + 1
+                val pagerState = rememberPagerState(pageCount = { pageCount })
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 56.dp),
+                    pageSpacing = 18.dp
+                ) { page ->
+                    if (page == 0) {
+                        AddAccountCard(onClick = { showAdd = true })
+                    } else {
+                        val account = accounts[page - 1]
                         AccountCard(
                             account = account,
-                            onClick = { selectedDetail = account }
+                            selected = account.selected,
+                            onClick = {
+                                if (account.selected) {
+                                    selectedDetail = account
+                                } else if (!busy) {
+                                    busy = true
+                                    message = null
+                                    service?.select(account.username) { ok, error ->
+                                        busy = false
+                                        message = if (ok) "已切换到 ${account.username}" else error
+                                        refresh()
+                                    }
+                                }
+                            }
                         )
-                    }
-                    item {
-                        AddAccountCard(onClick = { showAdd = true })
                     }
                 }
                 Text(
-                    text = "← 左右滑动查看账户，点卡片可设为当前账户 →",
+                    text = "← 左右拖动切换账号，最左侧可添加 →",
                     fontSize = 12.sp,
                     color = VerseColors.PcTextMuted,
                     modifier = Modifier
                         .align(Alignment.CenterHorizontally)
-                        .padding(bottom = 8.dp)
+                        .padding(vertical = 12.dp)
                 )
             }
 
             message?.let {
-                Text(it, fontSize = 12.sp, color = VerseColors.PcTextSecondary)
-                Spacer(Modifier.height(8.dp))
+                Text(
+                    it,
+                    fontSize = 12.sp,
+                    color = VerseColors.PcTextSecondary,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                )
             }
         }
     }
@@ -224,71 +240,65 @@ fun VerseAccountsPage() {
     }
 }
 
+/** 账号卡片：头像 + 用户名 + 选中时的类型胶囊（与 Android 同一版式） */
 @Composable
-private fun AccountCard(account: VerseAccountUi, onClick: () -> Unit) {
+private fun AccountCard(account: VerseAccountUi, selected: Boolean, onClick: () -> Unit) {
+    val typeLabel = when (account.type) {
+        "microsoft" -> "微软账户"
+        "authlib" -> "外置登录"
+        else -> "离线账户"
+    }
     Surface(
-        modifier = Modifier
-            .width(250.dp)
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(18.dp),
+        modifier = Modifier.fillMaxSize().clickable(onClick = onClick),
+        shape = RoundedCornerShape(24.dp),
         color = VerseColors.PcBgCard,
         border = BorderStroke(
-            1.5.dp,
-            if (account.selected) VerseColors.PcGreen else VerseColors.PcBorder
+            1.dp,
+            if (selected) VerseColors.PcAccent.copy(alpha = 0.6f) else VerseColors.PcBorder
         )
     ) {
-        Row(
-            modifier = Modifier.padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically
+        Column(
+            modifier = Modifier.fillMaxSize().padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
         ) {
-            AccountAvatar(account = account, size = 58.dp)
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = account.username,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = VerseColors.PcTextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    if (account.selected) {
-                        Spacer(Modifier.width(5.dp))
-                        Icon(
-                            Icons.Filled.CheckCircle,
-                            contentDescription = "当前账户",
-                            tint = VerseColors.PcGreen,
-                            modifier = Modifier.size(15.dp)
-                        )
-                    }
-                }
-                Spacer(Modifier.height(4.dp))
+            AccountSkinAvatar(
+                account = account,
+                modifier = Modifier.size(110.dp),
+                shape = RoundedCornerShape(28.dp)
+            )
+            Spacer(Modifier.height(18.dp))
+            Text(
+                text = account.username,
+                fontSize = if (selected) 20.sp else 16.sp,
+                fontWeight = FontWeight.Bold,
+                color = VerseColors.PcTextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (selected) {
+                Spacer(Modifier.height(8.dp))
                 Surface(
-                    shape = RoundedCornerShape(4.dp),
-                    color = if (account.type == "microsoft") {
-                        VerseColors.PcAccent.copy(alpha = 0.14f)
-                    } else {
-                        VerseColors.PcTextMuted.copy(alpha = 0.14f)
-                    }
+                    shape = RoundedCornerShape(999.dp),
+                    color = VerseColors.PcAccent
                 ) {
                     Text(
-                        text = if (account.type == "microsoft") "微软账户" else "离线账户",
-                        fontSize = 10.sp,
-                        color = if (account.type == "microsoft") VerseColors.PcAccent else VerseColors.PcTextSecondary,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        text = typeLabel,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = VerseColors.PcAccentText,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
                     )
                 }
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = account.detail.ifBlank { "点击查看账户详情" },
-                    fontSize = 11.sp,
-                    color = VerseColors.PcTextMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
             }
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = account.detail.ifBlank { typeLabel },
+                fontSize = 11.sp,
+                color = VerseColors.PcTextMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -296,15 +306,13 @@ private fun AccountCard(account: VerseAccountUi, onClick: () -> Unit) {
 @Composable
 private fun AddAccountCard(onClick: () -> Unit) {
     Surface(
-        modifier = Modifier
-            .width(150.dp)
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(18.dp),
+        modifier = Modifier.fillMaxSize().clickable(onClick = onClick),
+        shape = RoundedCornerShape(24.dp),
         color = VerseColors.PcBgTertiary,
         border = BorderStroke(1.dp, VerseColors.PcBorder)
     ) {
         Column(
-            modifier = Modifier.padding(18.dp),
+            modifier = Modifier.fillMaxSize().padding(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
@@ -312,10 +320,21 @@ private fun AddAccountCard(onClick: () -> Unit) {
                 Icons.Filled.Add,
                 contentDescription = null,
                 tint = VerseColors.PcAccent,
-                modifier = Modifier.size(28.dp)
+                modifier = Modifier.size(56.dp)
             )
-            Spacer(Modifier.height(8.dp))
-            Text("添加账户", fontSize = 13.sp, color = VerseColors.PcTextSecondary)
+            Spacer(Modifier.height(14.dp))
+            Text(
+                "添加账号",
+                fontSize = 18.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = VerseColors.PcTextSecondary
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "微软 / 离线登录",
+                fontSize = 12.sp,
+                color = VerseColors.PcTextMuted
+            )
         }
     }
 }
@@ -330,12 +349,7 @@ private fun AccountDetailView(
     onOpenSkinLibrary: () -> Unit,
     onDelete: (VerseAccountUi) -> Unit
 ) {
-    var skinImage by remember(account.uuid) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(account.uuid) {
-        skinImage = if (account.uuid.isBlank()) null else runCatching {
-            RemoteImageLoader.get("https://crafatar.com/skins/${account.uuid}") ?: null
-        }.getOrNull()
-    }
+    val skinImage = rememberAccountSkin(account.uuid)
 
     Column(
         modifier = Modifier
@@ -361,11 +375,10 @@ private fun AccountDetailView(
                     color = VerseColors.PcBgTertiary
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        val image = skinImage
-                        if (image != null) {
-                            MinecraftSkin3D(skin = image, modifier = Modifier.fillMaxSize())
+                        if (skinImage != null) {
+                            MinecraftSkin3D(skin = skinImage, modifier = Modifier.fillMaxSize())
                         } else {
-                            AccountAvatar(account = account, size = 72.dp)
+                            AccountSkinAvatar(account = account, modifier = Modifier.size(72.dp))
                         }
                     }
                 }
@@ -443,33 +456,69 @@ private fun AccountDetailView(
     }
 }
 
+/**
+ * 账户皮肤：微软账户从 mc-heads/crafatar 拉完整皮肤；离线账户回退内置 Steve。
+ * 头像与详情页共用同一份加载结果（各自 remember）。
+ */
 @Composable
-private fun AccountAvatar(account: VerseAccountUi, size: androidx.compose.ui.unit.Dp) {
-    var image by remember(account.uuid) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(account.uuid) {
-        image = if (account.uuid.isBlank()) null else runCatching {
-            RemoteImageLoader.get("https://mc-heads.net/avatar/${account.uuid}/100")
-        }.getOrNull()
+private fun rememberAccountSkin(uuid: String): ImageBitmap? {
+    var skin by remember(uuid) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(uuid) {
+        val normalized = uuid.replace("-", "")
+        val remote = if (normalized.isBlank() || normalized.all { it == '0' }) {
+            null
+        } else {
+            RemoteImageLoader.get("https://mc-heads.net/skin/$normalized")
+                ?: RemoteImageLoader.get("https://crafatar.com/skins/$uuid")
+        }
+        skin = remote ?: AssetIconCache.get("skins/steve.png")
     }
+    return skin
+}
+
+/**
+ * 从 64×64 / 64×32 皮肤裁剪头部（8,8 起）并叠加帽子层（40,8），
+ * 像素放大后保持清晰，和 Android 的 AccountAvatar 一致。
+ */
+@Composable
+fun AccountSkinAvatar(
+    account: VerseAccountUi,
+    modifier: Modifier = Modifier,
+    shape: Shape = RoundedCornerShape(10.dp)
+) {
+    val skin = rememberAccountSkin(account.uuid)
     Box(
-        modifier = Modifier
-            .size(size)
-            .clip(CircleShape)
-            .background(VerseColors.PcAccent.copy(alpha = 0.16f)),
+        modifier = modifier
+            .clip(shape)
+            .background(VerseColors.PcBgActive),
         contentAlignment = Alignment.Center
     ) {
-        val avatar = image
-        if (avatar != null) {
-            Image(
-                bitmap = avatar,
-                contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop
-            )
+        if (skin != null) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val dst = IntSize(size.width.roundToInt(), size.height.roundToInt())
+                // 头部
+                drawImage(
+                    image = skin,
+                    srcOffset = IntOffset(8, 8),
+                    srcSize = IntSize(8, 8),
+                    dstOffset = IntOffset.Zero,
+                    dstSize = dst,
+                    filterQuality = FilterQuality.None
+                )
+                // 帽子/头发层
+                drawImage(
+                    image = skin,
+                    srcOffset = IntOffset(40, 8),
+                    srcSize = IntSize(8, 8),
+                    dstOffset = IntOffset.Zero,
+                    dstSize = dst,
+                    filterQuality = FilterQuality.None
+                )
+            }
         } else {
             Text(
                 text = account.username.take(1).uppercase(),
-                fontSize = (size.value * 0.4f).sp,
+                fontSize = 18.sp,
                 fontWeight = FontWeight.Bold,
                 color = VerseColors.PcAccent
             )
