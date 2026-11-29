@@ -57,6 +57,7 @@ import com.verse.explorer.app.ui.components.PageHeader
 import com.verse.explorer.app.ui.components.PcButton
 import com.verse.explorer.app.ui.components.PcButtonVariant
 import com.verse.explorer.app.ui.components.PcCard
+import com.verse.explorer.app.ui.components.PcSwitchRow
 import com.verse.explorer.app.ui.components.RoseLoader
 import com.verse.explorer.app.ui.theme.VerseColors
 import kotlinx.coroutines.launch
@@ -502,24 +503,11 @@ fun VerseFeedbackPage() {
 
             item {
                 PcCard(title = "环境信息") {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().clickable { includeEnv = !includeEnv },
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            "随反馈一并提交（推荐）",
-                            fontSize = 13.sp, color = VerseColors.PcTextPrimary,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Text(
-                            if (includeEnv) "已开启" else "已关闭",
-                            fontSize = 11.sp,
-                            color = if (includeEnv) VerseColors.PcAccent else VerseColors.PcTextMuted
-                        )
-                    }
-                    Text(
-                        "包含启动器版本、系统与 Java 信息，有助于快速定位问题",
-                        fontSize = 11.sp, color = VerseColors.PcTextMuted
+                    PcSwitchRow(
+                        label = "随反馈一并提交（推荐）",
+                        description = "包含启动器版本、系统与 Java 信息，有助于快速定位问题",
+                        checked = includeEnv,
+                        onToggle = { includeEnv = it }
                     )
                     Spacer(Modifier.height(8.dp))
                     envRows.forEach { (key, value) ->
