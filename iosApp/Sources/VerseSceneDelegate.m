@@ -14,6 +14,7 @@ extern void CallbackBridge_pauseGameIfNeed(void);
 @implementation VerseSceneDelegate
 
 - (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)connectionOptions {
+    NSLog(@"[VerseScene] willConnect sessionRole=%@", session.role);
     UIWindowScene *windowScene = (UIWindowScene *)scene;
     self.window = [[UIWindow alloc] initWithWindowScene:windowScene];
     self.window.frame = windowScene.coordinateSpace.bounds;

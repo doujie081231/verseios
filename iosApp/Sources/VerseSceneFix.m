@@ -22,6 +22,8 @@
         [[UISceneConfiguration alloc] initWithName:@"Default Configuration"
                                       sessionRole:connectingSceneSession.role];
     configuration.delegateClass = [VerseSceneDelegate class];
+    NSLog(@"[VerseScene] configurationForConnecting role=%@ delegate=%@",
+          connectingSceneSession.role, NSStringFromClass(configuration.delegateClass));
     return configuration;
 }
 
