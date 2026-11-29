@@ -238,10 +238,10 @@ private fun VerseIOSRoot() {
 
     // 未安装任何版本时先指向「最新正式版」，点击启动会自动下载安装后再开游戏
     val launchVersionId = installedVersion ?: "latest-release"
-    val launchDisplayName = when {
-        launchVersionId.startsWith("profile:") -> launchVersionId.removePrefix("profile:")
-        installedVersion != null -> installedVersion
-        else -> "最新正式版"
+    val launchDisplayName = if (launchVersionId.startsWith("profile:")) {
+        launchVersionId.removePrefix("profile:")
+    } else {
+        installedVersion ?: "最新正式版"
     }
     val hub = HomeHubState(
         hasAccount = true,
@@ -709,14 +709,14 @@ private fun downloadPath(projectId: String, fileName: String): String =
 
 /** 把下载好的资源放进实例目录：模组/材质/光影分别落到 mods、resourcepacks、shaderpacks */
 @OptIn(ExperimentalForeignApi::class)
-private fun installResourceFile(projectType: String, sourcePath: String, fileName: String) {
+private fun installResourceFile(projectType: String, sourcePath: String, fileName: String): Boolean {
     val dirName = when (projectType) {
         "mod" -> "mods"
         "resourcepack" -> "resourcepacks"
         "shader" -> "shaderpacks"
-        else -> return
+        else -> return false
     }
-    val gameDir = getenv("GAME_DIR")?.toKString() ?: return
+    val gameDir = getenv("GAME_DIR")?.toKString() ?: return false
     val fileManager = NSFileManager.defaultManager
     val directory = "$gameDir/$dirName"
     fileManager.createDirectoryAtPath(
@@ -727,7 +727,7 @@ private fun installResourceFile(projectType: String, sourcePath: String, fileNam
     )
     val destination = "$directory/$fileName"
     fileManager.removeItemAtPath(destination, null)
-    fileManager.copyItemAtPath(sourcePath, destination, null)
+    return fileManager.copyItemAtPath(sourcePath, destination, null)
 }
 
 private fun ModSummary.toUiItem(): ModListItemUi {
