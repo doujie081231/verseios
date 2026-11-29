@@ -8,6 +8,9 @@ import com.verse.explorer.app.ui.host.VerseLanService
 import com.verse.explorer.app.ui.host.VerseSkinProvider
 import com.verse.explorer.app.ui.host.VerseSkinService
 import com.verse.explorer.app.ui.host.VerseTransferService
+import com.verse.explorer.app.ui.host.VerseTunnelProvider
+import com.verse.explorer.app.ui.host.VerseTunnelService
+import com.verse.explorer.app.ui.host.VerseTunnelState
 import com.verse.explorer.app.ui.openExternalUrl
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSNumber
@@ -338,6 +341,41 @@ internal fun installIosHostServices() {
     com.verse.explorer.app.ui.host.VerseLanProvider.service = IosLanService()
     com.verse.explorer.app.ui.host.VerseTransferProvider.service = IosTransferService()
     VerseSkinProvider.service = IosSkinService()
+    VerseTunnelProvider.service = IosTunnelService()
+}
+
+/** 联机隧道：原生层用 sculk Rust 内核（iroh/QUIC），结果写入 NSUserDefaults 后同步读取 */
+internal class IosTunnelService : VerseTunnelService {
+    override fun startHost(port: Int) {
+        hostRequest("tunnel.host", "port" to port)
+    }
+
+    override fun startJoin(uri: String, localPort: Int) {
+        hostRequest("tunnel.join", "uri" to uri, "localPort" to localPort)
+    }
+
+    override fun stop() {
+        hostRequest("tunnel.stop")
+    }
+
+    override fun state(): VerseTunnelState {
+        hostRequest("tunnel.state")
+        val raw = defaults.stringForKey("verse.tunnel.state") ?: return VerseTunnelState()
+        val parts = raw.split('\t')
+        val logs = (defaults.stringForKey("verse.tunnel.log") ?: "")
+            .split('\n')
+            .filter { it.isNotBlank() }
+            .takeLast(12)
+        return VerseTunnelState(
+            phase = parts.getOrNull(0) ?: "idle",
+            mode = parts.getOrNull(1) ?: "",
+            uri = parts.getOrNull(2) ?: "",
+            localAddress = parts.getOrNull(3) ?: "",
+            error = parts.getOrNull(4) ?: "",
+            peers = parts.getOrNull(5)?.toIntOrNull() ?: 0,
+            logs = logs
+        )
+    }
 }
 
 internal class IosSkinService : VerseSkinService {

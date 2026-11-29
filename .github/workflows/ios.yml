@@ -9,6 +9,7 @@ on:
       - "VerseUIKit/**"
       - "VerseShared/**"
       - "iosApp/**"
+      - "rust/**"
       - "patches/**"
       - "third_party/Amethyst-iOS"
       - ".github/workflows/ios.yml"
@@ -103,6 +104,15 @@ jobs:
           cmake --build third_party/Amethyst-iOS/Natives/build --config Release \
             --target tinygl4angle awt_xawt -j$(sysctl -n hw.ncpu)
           ls -la third_party/Amethyst-iOS/Natives/build/*.dylib
+
+      # P2P 联机隧道内核（sculk / iroh）：Rust 静态库，供 ObjC 桥直接调用
+      - name: Build sculk tunnel core (Rust, iosArm64)
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup target add aarch64-apple-ios --toolchain stable
+          cd rust/sculk-ffi
+          cargo +stable build --release --target aarch64-apple-ios
+          ls -lh target/aarch64-apple-ios/release/libsculk_ffi.a
 
       - name: Download iOS JREs
         run: |

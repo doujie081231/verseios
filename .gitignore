@@ -92,3 +92,8 @@ VerseApp/DESIGN.md
 
 # 内部架构/计划文档（不入公开仓库）
 /docs/
+
+# Rust build output (sculk tunnel)
+rust/sculk-ffi/target/
+rust/sculk-ffi/Cargo.lock
+

@@ -80,6 +80,33 @@ object VerseLanProvider {
     var service: VerseLanService? = null
 }
 
+/** 联机隧道状态快照 */
+data class VerseTunnelState(
+    /** idle / starting / active / stopping */
+    val phase: String = "idle",
+    /** host / join / 空 */
+    val mode: String = "",
+    /** 房主可分享的 sculk:// 联机码 */
+    val uri: String = "",
+    /** 房客本地监听地址，如 127.0.0.1:25565 */
+    val localAddress: String = "",
+    val error: String = "",
+    val peers: Int = 0,
+    val logs: List<String> = emptyList()
+)
+
+/** P2P 联机隧道（Minecraft 多人）：建房 / 加入 / 停止 / 状态查询 */
+interface VerseTunnelService {
+    fun startHost(port: Int)
+    fun startJoin(uri: String, localPort: Int)
+    fun stop()
+    fun state(): VerseTunnelState
+}
+
+object VerseTunnelProvider {
+    var service: VerseTunnelService? = null
+}
+
 /** 传输页平台能力：选择文件、保存位置、点对点收发 */
 interface VerseTransferService {
     fun pickAndSend(

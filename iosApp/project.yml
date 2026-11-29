@@ -114,9 +114,14 @@ targets:
           - $(inherited)
           - $(SRCROOT)/../VerseIOS/build/bin/iosArm64/releaseFramework
           - $(SRCROOT)/../third_party/Amethyst-iOS/Natives/resources/Frameworks
+        LIBRARY_SEARCH_PATHS:
+          - $(inherited)
+          - $(SRCROOT)/../rust/sculk-ffi/target/aarch64-apple-ios/release
         OTHER_LDFLAGS:
           - $(inherited)
           - -ObjC
+          - -lsculk_ffi
+          - -lc++
           - -llzma
           - -framework
           - VerseIOS
@@ -148,6 +153,8 @@ targets:
           - Metal
           - -framework
           - MetalKit
+          - -framework
+          - Network
           - -framework
           - QuartzCore
           - -framework

@@ -1,6 +1,5 @@
 package com.verse.explorer.app.ui.host
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -68,8 +67,8 @@ fun VerseSkinPage(onBack: () -> Unit) {
             null
         } else {
             runCatching {
-                RemoteImageLoader.get("https://crafatar.com/renders/body/$id?overlay=true&scale=6")
-                    ?: RemoteImageLoader.get("https://mc-heads.net/body/$id/180")
+                RemoteImageLoader.get("https://crafatar.com/skins/$id")
+                    ?: RemoteImageLoader.get("https://mc-heads.net/skin/$id")
             }.getOrNull()
         }
     }
@@ -113,16 +112,15 @@ fun VerseSkinPage(onBack: () -> Unit) {
                 horizontalArrangement = Arrangement.spacedBy(18.dp)
             ) {
                 Surface(
-                    modifier = Modifier.size(120.dp),
+                    modifier = Modifier.size(width = 150.dp, height = 200.dp),
                     shape = RoundedCornerShape(12.dp),
                     color = VerseColors.PcBgTertiary
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        val bitmap = preview
-                        if (bitmap != null) {
-                            Image(
-                                bitmap = bitmap,
-                                contentDescription = "当前皮肤",
+                        val skinImage = preview
+                        if (skinImage != null) {
+                            MinecraftSkin3D(
+                                skin = skinImage,
                                 modifier = Modifier.fillMaxSize()
                             )
                         } else {
@@ -144,9 +142,9 @@ fun VerseSkinPage(onBack: () -> Unit) {
                     Spacer(Modifier.height(4.dp))
                     Text(
                         when {
-                            !online -> "离线账户不支持更换皮肤，登录微软账户后可用"
+                            !online -> "离线账户不支持更换皮肤，登录微软账户后可用；拖动左侧模型可旋转观看"
                             uuid.isNullOrBlank() -> "登录后重新进入本页可加载皮肤预览"
-                            else -> "支持导入 64×64 或 64×32 的 PNG 皮肤"
+                            else -> "拖动模型可旋转；支持导入 64×64 或 64×32 的 PNG 皮肤"
                         },
                         fontSize = 12.sp,
                         color = VerseColors.PcTextMuted
