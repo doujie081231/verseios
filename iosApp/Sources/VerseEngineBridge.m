@@ -435,7 +435,13 @@ static NSString *verseRendererForVersion(NSString *versionId) {
         }
     }
 
-    if (isJITEnabled(false)) {
+    // 无 JIT 解释模式：设置里显式开启时不等待调试器，直接用 -Xint 启动（AmethystZero 同款思路）
+    BOOL noJitMode = [NSUserDefaults.standardUserDefaults boolForKey:@"verse.noJit"];
+    if (isJITEnabled(false) || noJitMode) {
+        if (noJitMode && !isJITEnabled(false)) {
+            NSLog(@"[VerseEngine] launching in no-JIT interpreter mode");
+            [self postState:@"launching" message:@"无 JIT 模式（解释执行，可能较慢）" progress:1];
+        }
         [self presentSurfaceWithMetadata:metadata];
         return;
     }

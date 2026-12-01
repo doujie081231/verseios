@@ -177,11 +177,13 @@ internal class IosEngineSettingsService : VerseEngineSettingsService {
             performanceHud = defaults.boolForKey("verse.settings.performanceHud"),
             debugLogging = defaults.boolForKey("verse.settings.debugLogging"),
             gestureMouse = defaults.boolForKey("verse.settings.gestureMouse"),
-            gyroscope = defaults.boolForKey("verse.settings.gyroscope")
+            gyroscope = defaults.boolForKey("verse.settings.gyroscope"),
+            noJit = defaults.boolForKey("verse.noJit")
         )
     }
 
     override fun save(settings: VerseEngineSettings) {
+        defaults.setBool(settings.noJit, forKey = "verse.noJit")
         hostRequest(
             "settings.save",
             "memoryMb" to settings.memoryMb,

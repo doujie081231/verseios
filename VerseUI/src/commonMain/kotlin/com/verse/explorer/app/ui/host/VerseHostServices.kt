@@ -74,7 +74,9 @@ data class VerseEngineSettings(
     val performanceHud: Boolean = false,
     val debugLogging: Boolean = false,
     val gestureMouse: Boolean = true,
-    val gyroscope: Boolean = false
+    val gyroscope: Boolean = false,
+    /** 无 JIT 解释执行：不依赖调试器直接启动（速度很慢，仅作兼容模式） */
+    val noJit: Boolean = false
 )
 
 interface VerseEngineSettingsService {

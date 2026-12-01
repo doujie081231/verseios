@@ -1,0 +1,28 @@
+﻿diff --git a/Natives/JavaLauncher.m b/Natives/JavaLauncher.m
+index abc38cb..8cc6cf3 100644
+--- a/Natives/JavaLauncher.m
++++ b/Natives/JavaLauncher.m
+@@ -106,7 +106,9 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
+     init_loadCustomEnv();
+ 
+     DeviceGetJITFlags(YES); // refresh JIT flags right after loading env
+-    BOOL requiresTXMWorkaround = DeviceHasJITFlags(JIT_FLAG_FORCE_MIRRORED | JIT_FLAG_HAS_TXM);
++    // 无 JIT 解释模式：跳过 TXM/调试器相关流程，直接用解释器启动
++    BOOL noJitMode = [NSUserDefaults.standardUserDefaults boolForKey:@"verse.noJit"];
++    BOOL requiresTXMWorkaround = !noJitMode && DeviceHasJITFlags(JIT_FLAG_FORCE_MIRRORED | JIT_FLAG_HAS_TXM);
+     BOOL jit26AlwaysAttached = getPrefBool(@"debug.debug_always_attached_jit");
+     if (requiresTXMWorkaround) {
+         static void *result;
+@@ -268,8 +270,10 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
+     margv[++margc] = "-XX:+UnlockExperimentalVMOptions";
+     margv[++margc] = "-XX:+DisablePrimordialThreadGuardPages";
+ 
+-    // On iOS 26, use mirror mapped JIT by default
+-    if (@available(iOS 26.0, *)) {
++    // 无 JIT：解释器模式；iOS 26 的镜像 code cache 仅 JIT 需要
++    if (noJitMode) {
++        margv[++margc] = "-Xint";
++    } else if (@available(iOS 26.0, *)) {
+         margv[++margc] = "-XX:+MirrorMappedCodeCache";
+     }
+ 

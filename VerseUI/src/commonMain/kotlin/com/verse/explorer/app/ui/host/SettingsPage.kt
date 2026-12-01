@@ -193,6 +193,11 @@ fun VerseSettingsPage() {
                                 "记录详细日志，便于排查启动问题",
                                 draft.debugLogging
                             ) { draft = draft.copy(debugLogging = it) }
+                            PcSwitchRow(
+                                "无 JIT 解释执行",
+                                "不依赖调试器直接启动（速度很慢，仅用于无法开启 JIT 时）",
+                                draft.noJit
+                            ) { draft = draft.copy(noJit = it) }
                         }
                     }
                 }
