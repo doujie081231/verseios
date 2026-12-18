@@ -44,6 +44,8 @@ import com.verse.explorer.app.launch.LaunchStep
 import com.verse.explorer.app.ui.components.PcLaunchOverlay
 import com.verse.explorer.app.ui.host.AccountSkinAvatar
 import com.verse.explorer.app.ui.host.InstalledVersionsPage
+import com.verse.explorer.app.ui.host.VerseInstallFlowCard
+import com.verse.explorer.app.ui.host.VerseInstallUiState
 import com.verse.explorer.app.ui.host.VerseFeedbackPage
 import com.verse.explorer.app.ui.home.HomeHubState
 import com.verse.explorer.app.ui.home.LocalHomeAvatar
@@ -187,6 +189,12 @@ private fun VerseIOSRoot() {
     // 记录最近一次启动/安装动作，供启动失败弹窗里的「重试」使用
     var lastEngineTarget by remember { mutableStateOf<String?>(null) }
     var lastEngineAction by remember { mutableStateOf("launch") }
+    // 安装流程卡片数据（阶段 / 当前文件 / 字节数 / 速度）
+    var installStage by remember { mutableStateOf("preparing") }
+    var installFile by remember { mutableStateOf("") }
+    var installDownloaded by remember { mutableStateOf(0L) }
+    var installTotal by remember { mutableStateOf(0L) }
+    var installSpeed by remember { mutableStateOf(0L) }
     // 安装完成计数：用于刷新「已安装」页签与主页启动卡
     var installTick by remember { mutableStateOf(0) }
     // 当前账户：主页账户卡片头像使用（进入主页时刷新，账户页切换后即时生效）
@@ -213,8 +221,22 @@ private fun VerseIOSRoot() {
             engineState = state
             engineMessage = info["message"] as? String
             engineProgress = (info["progress"] as? NSNumber)?.floatValue ?: engineProgress
+            if (state == "downloading") {
+                (info["stage"] as? String)?.takeIf { it.isNotBlank() }?.let { installStage = it }
+                installFile = info["file"] as? String ?: ""
+                installDownloaded = (info["downloaded"] as? NSNumber)?.longLongValue ?: installDownloaded
+                installTotal = (info["total"] as? NSNumber)?.longLongValue ?: installTotal
+                installSpeed = (info["speed"] as? NSNumber)?.longLongValue ?: 0L
+            } else if (state == "installed") {
+                installStage = "done"
+            }
             // 原生层在 preparing 里带上目标版本/profile，供失败重试
             if (state == "preparing") {
+                installStage = "preparing"
+                installFile = ""
+                installDownloaded = 0L
+                installTotal = 0L
+                installSpeed = 0L
                 val versionId = info["versionId"] as? String
                 val profile = info["profile"] as? String
                 val isLaunch = (info["launch"] as? NSNumber)?.boolValue ?: true
@@ -250,7 +272,7 @@ private fun VerseIOSRoot() {
 
     // 「安装完成」短暂停留后自动收起；失败则保留弹窗，由用户选择重试/关闭
     LaunchedEffect(engineState, engineLaunching) {
-        if (!engineLaunching || engineState != "installed") return@LaunchedEffect
+        if (!engineLaunching || engineState != "installed" || lastEngineAction == "install") return@LaunchedEffect
         delay(1200)
         engineState = ""
         engineLaunching = false
@@ -293,6 +315,11 @@ private fun VerseIOSRoot() {
         engineState = ""
         engineMessage = null
         engineProgress = 0f
+        installStage = "preparing"
+        installFile = ""
+        installDownloaded = 0L
+        installTotal = 0L
+        installSpeed = 0L
         engineLaunching = true
         VerseEngineBridge.install(target)
     }
@@ -388,7 +415,41 @@ private fun VerseIOSRoot() {
             }
         }
     }
-        if (engineLaunching) {
+        if (engineLaunching && lastEngineAction == "install") {
+            VerseInstallFlowCard(
+                state = VerseInstallUiState(
+                    stage = when {
+                        engineState == "installed" -> "done"
+                        engineState == "error" -> "failed"
+                        else -> installStage
+                    },
+                    progress = engineProgress,
+                    downloaded = installDownloaded,
+                    totalBytes = installTotal,
+                    speed = installSpeed,
+                    currentFile = installFile,
+                    error = if (engineState == "error") {
+                        engineMessage ?: "安装失败，请检查网络后重试"
+                    } else null,
+                    done = engineState == "installed"
+                ),
+                onCancel = {
+                    VerseEngineBridge.cancelInstall()
+                    engineLaunching = false
+                    engineState = ""
+                },
+                onRetry = {
+                    val target = lastEngineTarget
+                    engineLaunching = false
+                    engineState = ""
+                    if (target != null) installTarget(target)
+                },
+                onDismiss = {
+                    engineLaunching = false
+                    engineState = ""
+                }
+            )
+        } else if (engineLaunching) {
             PcLaunchOverlay(
                 launchState = engineLaunchState(engineState, engineMessage, engineProgress),
                 onDismiss = {
@@ -1107,6 +1168,11 @@ object VerseEngineBridge {
     /** 只安装指定版本，完成后由原生层回报 installed 状态 */
     fun install(versionId: String) {
         NSNotificationCenter.defaultCenter.postNotificationName(INSTALL_NOTIFICATION, versionId)
+    }
+
+    /** 取消正在进行的安装/下载 */
+    fun cancelInstall() {
+        NSNotificationCenter.defaultCenter.postNotificationName("VerseEngineCancelInstall", null)
     }
 
     /** 整合包等已保存 profile 的名称（gameDir 指向 custom_gamedir） */

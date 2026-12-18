@@ -1,8 +1,45 @@
-﻿diff --git a/Natives/MinecraftResourceDownloadTask.m b/Natives/MinecraftResourceDownloadTask.m
-index ee1f40f..1d4a0e9 100644
+﻿diff --git a/Natives/MinecraftResourceDownloadTask.h b/Natives/MinecraftResourceDownloadTask.h
+index 7b73fbe..f6b150b 100644
+--- a/Natives/MinecraftResourceDownloadTask.h
++++ b/Natives/MinecraftResourceDownloadTask.h
+@@ -13,5 +13,7 @@
+ 
+ - (void)downloadVersion:(NSDictionary *)version;
+ - (void)downloadModpackFromAPI:(ModpackAPI *)api detail:(NSDictionary *)modDetail atIndex:(NSUInteger)selectedVersion;
++/// 取消当前下载：取消进度并终止所有 NSURLSession 任务
++- (void)cancelDownload;
+ 
+ @end
+diff --git a/Natives/MinecraftResourceDownloadTask.m b/Natives/MinecraftResourceDownloadTask.m
+index ee1f40f..b481995 100644
 --- a/Natives/MinecraftResourceDownloadTask.m
 +++ b/Natives/MinecraftResourceDownloadTask.m
-@@ -245,6 +245,9 @@
+@@ -40,6 +40,19 @@
+     }
+ 
+     NSString *name = altName ?: path.lastPathComponent;
++    // 记录当前文件与阶段，供 Verse 下载弹窗展示（不参与实际下载逻辑）
++    NSString *verseStage = @"files";
++    if ([path hasSuffix:@".json"]) {
++        verseStage = @"version";
++    } else if ([path containsString:@"/assets/"]) {
++        verseStage = @"assets";
++    } else if ([path containsString:@"/libraries/"]) {
++        verseStage = @"libraries";
++    } else if ([path containsString:@"/versions/"] && [path hasSuffix:@".jar"]) {
++        verseStage = @"client";
++    }
++    [[NSUserDefaults standardUserDefaults] setObject:verseStage forKey:@"verse.engine.installStage"];
++    [[NSUserDefaults standardUserDefaults] setObject:name forKey:@"verse.engine.installFile"];
+     NSURLRequest *request = [NSURLRequest requestWithURL:[NSURL URLWithString:url]];
+     __block NSProgress *progress;
+     __block NSURLSessionDownloadTask *task = [self.manager downloadTaskWithRequest:request progress:nil
+@@ -241,10 +254,14 @@
+ 
+ - (void)downloadVersion:(NSDictionary *)version {
+     [self prepareForDownload];
++    [[NSUserDefaults standardUserDefaults] setObject:@"version" forKey:@"verse.engine.installStage"];
+     [self downloadVersionMetadata:version success:^{
          [self downloadAssetMetadataWithSuccess:^{
              NSArray *libTasks = [self downloadClientLibraries];
              NSArray *assetTasks = [self downloadClientAssets];
@@ -12,7 +49,7 @@ index ee1f40f..1d4a0e9 100644
              // Drop the 1 byte we set initially
              self.progress.totalUnitCount--;
              self.textProgress.totalUnitCount--;
-@@ -285,6 +288,7 @@
+@@ -285,6 +302,7 @@
  #pragma mark - Utilities
  
  - (void)prepareForDownload {
@@ -20,13 +57,26 @@ index ee1f40f..1d4a0e9 100644
      // Create a fake progress which is used to update completedUnitCount properly
      // (completedUnitCount does not update unless subprogress completes)
      self.textProgress = [NSProgress new];
-@@ -300,6 +304,9 @@
+@@ -300,12 +318,22 @@
  }
  
  - (void)finishDownloadWithErrorString:(NSString *)error {
 +    // 把真实错误带给外层（Verse 桥接层据此展示），否则只剩无文案的失败
 +    [[NSUserDefaults standardUserDefaults] setObject:(error ?: @"下载失败")
 +                                              forKey:@"verse.engine.lastError"];
++    [[NSUserDefaults standardUserDefaults] setObject:@"failed" forKey:@"verse.engine.installStage"];
      [self.progress cancel];
      [self.manager invalidateSessionCancelingTasks:YES resetSession:YES];
      showDialog(localize(@"Error", nil), error);
+     self.handleError();
+ }
+ 
++/// 供 Verse 取消正在进行的下载：取消进度并终止所有会话任务
++- (void)cancelDownload {
++    [self.progress cancel];
++    [self.manager invalidateSessionCancelingTasks:YES resetSession:YES];
++}
++
+ - (void)finishDownloadWithError:(NSError *)error file:(NSString *)file {
+     NSString *errorStr = [NSString stringWithFormat:localize(@"launcher.mcl.error_download", NULL), file, error.localizedDescription];
+     NSLog(@"[MCDL] Error: %@ %@", errorStr, NSThread.callStackSymbols);

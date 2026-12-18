@@ -1,4 +1,5 @@
 #import <UIKit/UIKit.h>
+#import <QuartzCore/QuartzCore.h>
 
 #import "AFNetworking.h"
 #import "LauncherNavigationController.h"
@@ -15,6 +16,7 @@ extern __weak UIWindow *mainWindow;
 static NSString *const kVerseEngineLaunchNotification = @"VerseEngineLaunch";
 static NSString *const kVerseEngineLaunchProfileNotification = @"VerseEngineLaunchProfile";
 static NSString *const kVerseEngineInstallNotification = @"VerseEngineInstall";
+static NSString *const kVerseEngineCancelInstallNotification = @"VerseEngineCancelInstall";
 static NSString *const kVerseEngineStateNotification = @"VerseEngineState";
 
 /// 按版本号选择渲染器：≤1.16 与 a/b 旧版走 gl4es，其余走 ANGLE（auto）
@@ -52,6 +54,10 @@ static NSString *verseRendererForVersion(NSString *versionId) {
 @property(nonatomic) BOOL observingProgress;
 /// 当前正在观察的进度对象（强引用，避免观察期间被提前释放）
 @property(nonatomic, strong) NSProgress *observedProgress;
+/// 下载速度采样：上一次的字节数与时间戳
+@property(nonatomic) long long lastSampledUnits;
+@property(nonatomic) NSTimeInterval lastSampleTime;
+@property(nonatomic) double smoothedSpeed;
 
 + (instancetype)sharedBridge;
 
@@ -81,6 +87,10 @@ static NSString *verseRendererForVersion(NSString *versionId) {
     [NSNotificationCenter.defaultCenter addObserver:[self sharedBridge]
                                            selector:@selector(handleLaunchProfileNotification:)
                                                name:kVerseEngineLaunchProfileNotification
+                                             object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:[self sharedBridge]
+                                           selector:@selector(handleCancelInstallNotification:)
+                                               name:kVerseEngineCancelInstallNotification
                                              object:nil];
 }
 
@@ -122,6 +132,16 @@ static NSString *verseRendererForVersion(NSString *versionId) {
     dispatch_async(dispatch_get_main_queue(), ^{
         self.launchAfterInstall = NO;
         [self installVersion:(NSString *)target];
+    });
+}
+
+- (void)handleCancelInstallNotification:(NSNotification *)notification {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSLog(@"[VerseEngine] cancel install %@", self.pendingVersionId ?: @"-");
+        [self.task cancelDownload];
+        [self stopObservingProgress];
+        self.task = nil;
+        [self postState:@"error" message:@"已取消下载" progress:0];
     });
 }
 
@@ -304,6 +324,9 @@ static NSString *verseRendererForVersion(NSString *versionId) {
     [self stopObservingProgress];
     self.observedProgress = progress;
     self.observingProgress = YES;
+    self.lastSampledUnits = progress.completedUnitCount;
+    self.lastSampleTime = CACurrentMediaTime();
+    self.smoothedSpeed = 0;
     [progress addObserver:self forKeyPath:@"fractionCompleted" options:0 context:nil];
 
     if (progress.finished) {
@@ -312,7 +335,23 @@ static NSString *verseRendererForVersion(NSString *versionId) {
         [self finishTaskIfCurrent:task];
         return;
     }
-    [self postState:@"downloading" message:nil progress:progress.fractionCompleted];
+    [self postState:@"downloading"
+           message:nil
+          progress:progress.fractionCompleted
+             extra:[self installExtraForProgress:progress]];
+}
+
+/// 下载弹窗所需的阶段 / 当前文件 / 字节数 / 实时速度
+- (NSDictionary *)installExtraForProgress:(NSProgress *)progress {
+    NSString *stage = getPrefObject(@"engine.installStage") ?: @"files";
+    NSString *file = getPrefObject(@"engine.installFile") ?: @"";
+    return @{
+        @"stage": stage,
+        @"file": file,
+        @"downloaded": @(progress.completedUnitCount),
+        @"total": @(progress.totalUnitCount),
+        @"speed": @(self.smoothedSpeed)
+    };
 }
 
 /// 移除进度观察，重复调用安全
@@ -345,7 +384,22 @@ static NSString *verseRendererForVersion(NSString *versionId) {
         return;
     }
     NSProgress *progress = task.progress;
-    [self postState:@"downloading" message:progress.localizedAdditionalDescription progress:progress.fractionCompleted];
+    // 速度采样：completedUnitCount 在本任务里就是“已下载字节数”
+    long long units = progress.completedUnitCount;
+    NSTimeInterval now = CACurrentMediaTime();
+    if (self.lastSampleTime > 0 && now > self.lastSampleTime) {
+        double instant = (units - self.lastSampledUnits) / (now - self.lastSampleTime);
+        if (instant >= 0 && instant < 200.0 * 1024 * 1024) {
+            self.smoothedSpeed = self.smoothedSpeed <= 0
+                ? instant : (self.smoothedSpeed * 0.6 + instant * 0.4);
+        }
+    }
+    self.lastSampledUnits = units;
+    self.lastSampleTime = now;
+    [self postState:@"downloading"
+           message:progress.localizedAdditionalDescription
+          progress:progress.fractionCompleted
+             extra:[self installExtraForProgress:progress]];
 
     if (!progress.finished) {
         return;
