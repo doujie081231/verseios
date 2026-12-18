@@ -1,0 +1,32 @@
+﻿diff --git a/Natives/MinecraftResourceDownloadTask.m b/Natives/MinecraftResourceDownloadTask.m
+index ee1f40f..1d4a0e9 100644
+--- a/Natives/MinecraftResourceDownloadTask.m
++++ b/Natives/MinecraftResourceDownloadTask.m
+@@ -245,6 +245,9 @@
+         [self downloadAssetMetadataWithSuccess:^{
+             NSArray *libTasks = [self downloadClientLibraries];
+             NSArray *assetTasks = [self downloadClientAssets];
++            NSLog(@"[MCDL] version %@ queued: %lu libraries, %lu assets, total=%lld",
++                  self.metadata[@"id"], (unsigned long)libTasks.count,
++                  (unsigned long)assetTasks.count, (long long)self.progress.totalUnitCount);
+             // Drop the 1 byte we set initially
+             self.progress.totalUnitCount--;
+             self.textProgress.totalUnitCount--;
+@@ -285,6 +288,7 @@
+ #pragma mark - Utilities
+ 
+ - (void)prepareForDownload {
++    [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"verse.engine.lastError"];
+     // Create a fake progress which is used to update completedUnitCount properly
+     // (completedUnitCount does not update unless subprogress completes)
+     self.textProgress = [NSProgress new];
+@@ -300,6 +304,9 @@
+ }
+ 
+ - (void)finishDownloadWithErrorString:(NSString *)error {
++    // 把真实错误带给外层（Verse 桥接层据此展示），否则只剩无文案的失败
++    [[NSUserDefaults standardUserDefaults] setObject:(error ?: @"下载失败")
++                                              forKey:@"verse.engine.lastError"];
+     [self.progress cancel];
+     [self.manager invalidateSessionCancelingTasks:YES resetSession:YES];
+     showDialog(localize(@"Error", nil), error);

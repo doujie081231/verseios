@@ -45,6 +45,7 @@ jobs:
           git -C third_party/Amethyst-iOS apply --whitespace=nowarn "$GITHUB_WORKSPACE/patches/amethyst-allow-offline-install.patch"
           git -C third_party/Amethyst-iOS apply --whitespace=nowarn "$GITHUB_WORKSPACE/patches/amethyst-bmclapi-mirror.patch"
           git -C third_party/Amethyst-iOS apply --whitespace=nowarn "$GITHUB_WORKSPACE/patches/amethyst-no-jit-interpreter.patch"
+          git -C third_party/Amethyst-iOS apply --whitespace=nowarn "$GITHUB_WORKSPACE/patches/amethyst-download-diagnostics.patch"
 
       - name: Install tools
         run: |

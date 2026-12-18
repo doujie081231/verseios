@@ -266,9 +266,12 @@ static NSString *verseRendererForVersion(NSString *versionId) {
                 return;
             }
             NSLog(@"[VerseEngine] download error for %@", versionId);
+            NSString *detail = getPrefObject(@"engine.lastError");
             [weakSelf stopObservingProgress];
             weakSelf.task = nil;
-            [weakSelf postState:@"error" message:nil progress:0];
+            [weakSelf postState:@"error"
+                       message:(detail.length > 0 ? detail : @"下载失败，请检查网络后重试")
+                      progress:0];
         });
     };
 
@@ -371,6 +374,20 @@ static NSString *verseRendererForVersion(NSString *versionId) {
     if (metadata == nil) {
         [self postState:@"error" message:@"安装完成后未取到版本元数据" progress:0];
         return;
+    }
+
+    // 客户端 jar 是启动必需文件；缺失时不要假装安装成功，直接把真实原因抛给界面
+    NSString *baseId = [metadata[@"id"] isKindOfClass:NSString.class] ? metadata[@"id"] : versionId;
+    if (baseId.length > 0) {
+        NSString *jarPath = [NSString stringWithFormat:@"%s/versions/%@/%@.jar",
+                             getenv("GAME_DIR"), baseId, baseId];
+        if (![NSFileManager.defaultManager fileExistsAtPath:jarPath]) {
+            NSLog(@"[VerseEngine] install finished but client jar missing: %@", jarPath);
+            [self postState:@"error"
+                   message:@"客户端 jar 未下载完成，请检查网络后重试"
+                  progress:0];
+            return;
+        }
     }
 
     if (!shouldLaunch) {
