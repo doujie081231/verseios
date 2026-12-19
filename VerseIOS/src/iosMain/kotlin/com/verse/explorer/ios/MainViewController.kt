@@ -47,6 +47,7 @@ import com.verse.explorer.app.ui.host.InstalledVersionsPage
 import com.verse.explorer.app.ui.host.VerseInstallFlowCard
 import com.verse.explorer.app.ui.host.VerseInstallUiState
 import com.verse.explorer.app.ui.host.VerseFeedbackPage
+import com.verse.explorer.app.ui.host.VerseHorizonPage
 import com.verse.explorer.app.ui.home.HomeHubState
 import com.verse.explorer.app.ui.home.LocalHomeAvatar
 import com.verse.explorer.app.ui.home.HomeVersionActions
@@ -973,9 +974,8 @@ private fun IosDownloadPage(
         loading = loading
     ) {
         if (tab == 5) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("Rust 版在 iOS 端暂不可用", fontSize = 12.sp, color = VerseColors.PcTextMuted)
-            }
+            // Rust 版页签（对齐 Android 的 HorizonScreen）：引擎未内置时卡片按「引擎缺失」降级
+            VerseHorizonPage()
         } else if (tab == 4) {
             // 已安装版本页（与 Android 同一套卡片：分类筛选 + 启动/设置/删除）
             InstalledVersionsPage(

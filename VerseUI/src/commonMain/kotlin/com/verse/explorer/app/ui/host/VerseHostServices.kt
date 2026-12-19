@@ -189,3 +189,28 @@ interface VerseTransferService {
 object VerseTransferProvider {
     var service: VerseTransferService? = null
 }
+
+/**
+ * Rust 版（Horizon 原生引擎）平台能力。
+ *
+ * Android 的引擎以 libhorizon.so 形式内置在 APK 里；iOS 目前没有对应的引擎构建，
+ * 因此不注入实现，页面按「引擎缺失」降级（与 Android 引擎未随包收编时同一分支）。
+ * 引擎就绪后只需在这里注册实现，页面无需改动。
+ */
+interface VerseHorizonService {
+    /** 已内置的引擎版本号；空串表示引擎缺失 */
+    fun engineVersion(): String
+
+    /** 派生数据 + 26.3 游戏文件是否已准备完成 */
+    fun isInstalled(): Boolean
+
+    /** 开始准备：阶段文案 + 进度（-1 表示总量未知） */
+    fun install(onStage: (String, Float) -> Unit, onResult: (Boolean, String?) -> Unit)
+
+    /** 启动 Rust 版游戏 */
+    fun launch()
+}
+
+object VerseHorizonProvider {
+    var service: VerseHorizonService? = null
+}
