@@ -11,10 +11,10 @@ index 7b73fbe..f6b150b 100644
  
  @end
 diff --git a/Natives/MinecraftResourceDownloadTask.m b/Natives/MinecraftResourceDownloadTask.m
-index ee1f40f..b481995 100644
+index 841ed2b..662be41 100644
 --- a/Natives/MinecraftResourceDownloadTask.m
 +++ b/Natives/MinecraftResourceDownloadTask.m
-@@ -40,6 +40,19 @@
+@@ -66,6 +66,19 @@ static NSString *verseMirrorURL(NSString *url) {
      }
  
      NSString *name = altName ?: path.lastPathComponent;
@@ -31,10 +31,10 @@ index ee1f40f..b481995 100644
 +    }
 +    [[NSUserDefaults standardUserDefaults] setObject:verseStage forKey:@"verse.engine.installStage"];
 +    [[NSUserDefaults standardUserDefaults] setObject:name forKey:@"verse.engine.installFile"];
-     NSURLRequest *request = [NSURLRequest requestWithURL:[NSURL URLWithString:url]];
+     NSURLRequest *request = [NSURLRequest requestWithURL:[NSURL URLWithString:verseMirrorURL(url)]];
      __block NSProgress *progress;
      __block NSURLSessionDownloadTask *task = [self.manager downloadTaskWithRequest:request progress:nil
-@@ -241,10 +254,14 @@
+@@ -267,10 +280,14 @@ static NSString *verseMirrorURL(NSString *url) {
  
  - (void)downloadVersion:(NSDictionary *)version {
      [self prepareForDownload];
@@ -49,7 +49,7 @@ index ee1f40f..b481995 100644
              // Drop the 1 byte we set initially
              self.progress.totalUnitCount--;
              self.textProgress.totalUnitCount--;
-@@ -285,6 +302,7 @@
+@@ -311,6 +328,7 @@ static NSString *verseMirrorURL(NSString *url) {
  #pragma mark - Utilities
  
  - (void)prepareForDownload {
@@ -57,10 +57,10 @@ index ee1f40f..b481995 100644
      // Create a fake progress which is used to update completedUnitCount properly
      // (completedUnitCount does not update unless subprogress completes)
      self.textProgress = [NSProgress new];
-@@ -300,12 +318,22 @@
- }
+@@ -327,12 +345,22 @@ static NSString *verseMirrorURL(NSString *url) {
  
  - (void)finishDownloadWithErrorString:(NSString *)error {
+     NSLog(@"[MCDL] FINAL ERROR: %@", error);
 +    // 把真实错误带给外层（Verse 桥接层据此展示），否则只剩无文案的失败
 +    [[NSUserDefaults standardUserDefaults] setObject:(error ?: @"下载失败")
 +                                              forKey:@"verse.engine.lastError"];
