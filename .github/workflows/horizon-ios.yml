@@ -1,13 +1,13 @@
 name: horizon-ios
 
 # 把 Horizon（Rust 版引擎）交叉编译成 iOS 静态库（libhorizon_ios.a），供启动器链接。
-# 单独成一个工作流：不触发 ios.yml 的 IPA 打包；失败时把 cargo 错误以 annotation 形式外泄，
-# 这样没有仓库 admin 权限也能看到编译错误（Actions 日志下载需要 admin）。
+# 放在 horizon-port/（不走 rust/**）以免每次迭代都触发 ios.yml 的 IPA 打包。
+# 失败时把 cargo 错误以 annotation 形式外泄：没有仓库 admin 权限也能看到（Actions 日志下载需要 admin）。
 
 on:
   push:
     paths:
-      - "rust/horizon-ios/**"
+      - "horizon-port/**"
       - ".github/workflows/horizon-ios.yml"
   workflow_dispatch:
 
@@ -41,7 +41,7 @@ jobs:
 
       - name: Copy the iOS entry crate into the workspace
         run: |
-          cp -R self/rust/horizon-ios horizon/crates/horizon-ios
+          cp -R self/horizon-port horizon/crates/horizon-ios
           python3 - <<'PY'
           import pathlib
           p = pathlib.Path("horizon/Cargo.toml")
@@ -74,17 +74,19 @@ jobs:
         if: failure()
         run: |
           python3 - <<'PY'
-          import pathlib
+          import pathlib, re
           log = pathlib.Path("horizon/build.log")
           text = log.read_text(errors="replace") if log.exists() else "no build.log"
+          # 去掉 cargo 的 ANSI 颜色，便于阅读
+          text = re.sub(r"\x1b\[[0-9;]*m", "", text)
           lines = text.splitlines()
-          errors = [
-              line for line in lines
-              if line.startswith("error") or "error[" in line or "could not compile" in line
-              or line.strip().startswith("-->")
-          ]
-          head = "\n".join(errors[:60]) or "\n".join(lines[-80:])
-          msg = head[-3500:]
+          picked = []
+          for i, line in enumerate(lines):
+              if re.match(r"^(error(\[E\d+\])?:|warning: unused|could not compile)", line) or "error[E" in line:
+                  picked.extend(lines[i:i + 10])
+                  picked.append("---")
+          chunk = "\n".join(picked) if picked else "\n".join(lines[-80:])
+          msg = chunk[-3500:]
           esc = msg.replace("%", "%25").replace("\r", "").replace("\n", "%0A")
           print(f"::error title=cargo build::{esc}")
           PY
