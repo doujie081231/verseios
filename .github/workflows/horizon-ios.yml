@@ -1,0 +1,90 @@
+name: horizon-ios
+
+# 把 Horizon（Rust 版引擎）交叉编译成 iOS 静态库（libhorizon_ios.a），供启动器链接。
+# 单独成一个工作流：不触发 ios.yml 的 IPA 打包；失败时把 cargo 错误以 annotation 形式外泄，
+# 这样没有仓库 admin 权限也能看到编译错误（Actions 日志下载需要 admin）。
+
+on:
+  push:
+    paths:
+      - "rust/horizon-ios/**"
+      - ".github/workflows/horizon-ios.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 300
+    steps:
+      - name: Checkout launcher
+        uses: actions/checkout@v4
+        with:
+          path: self
+
+      - name: Checkout Horizon port source
+        uses: actions/checkout@v4
+        with:
+          repository: Rayan-XOO/horizon
+          ref: android-v0.4.7
+          path: horizon
+          fetch-depth: 1
+
+      - name: Set up Rust (aarch64-apple-ios)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: horizon
+
+      - name: Copy the iOS entry crate into the workspace
+        run: |
+          cp -R self/rust/horizon-ios horizon/crates/horizon-ios
+          python3 - <<'PY'
+          import pathlib
+          p = pathlib.Path("horizon/Cargo.toml")
+          text = p.read_text()
+          if '"crates/horizon-ios"' not in text:
+              text = text.replace(
+                  '    "crates/horizon-release-sign",',
+                  '    "crates/horizon-release-sign",\n    "crates/horizon-ios",',
+                  1,
+              )
+              p.write_text(text)
+          print("member:", '"crates/horizon-ios"' in p.read_text())
+          PY
+
+      - name: Build static lib (aarch64-apple-ios)
+        run: |
+          cd horizon
+          set -o pipefail
+          cargo build --release --target aarch64-apple-ios -p horizon-ios 2>&1 | tee build.log
+
+      - name: Upload the static lib
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: libhorizon_ios
+          path: horizon/target/aarch64-apple-ios/release/libhorizon_ios.a
+          if-no-files-found: error
+
+      - name: Publish build errors as annotations
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          log = pathlib.Path("horizon/build.log")
+          text = log.read_text(errors="replace") if log.exists() else "no build.log"
+          lines = text.splitlines()
+          errors = [
+              line for line in lines
+              if line.startswith("error") or "error[" in line or "could not compile" in line
+              or line.strip().startswith("-->")
+          ]
+          head = "\n".join(errors[:60]) or "\n".join(lines[-80:])
+          msg = head[-3500:]
+          esc = msg.replace("%", "%25").replace("\r", "").replace("\n", "%0A")
+          print(f"::error title=cargo build::{esc}")
+          PY
