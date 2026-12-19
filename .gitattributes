@@ -1,0 +1,3 @@
+# 补丁以 LF 存储：CI（Linux）上 Amethyst 子模块检出为 LF，
+# 带 CRLF 上下文的补丁会直接 apply 失败。
+*.patch text eol=lf

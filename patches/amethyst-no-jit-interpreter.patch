@@ -1,4 +1,4 @@
-﻿diff --git a/Natives/JavaLauncher.m b/Natives/JavaLauncher.m
+diff --git a/Natives/JavaLauncher.m b/Natives/JavaLauncher.m
 index abc38cb..8cc6cf3 100644
 --- a/Natives/JavaLauncher.m
 +++ b/Natives/JavaLauncher.m

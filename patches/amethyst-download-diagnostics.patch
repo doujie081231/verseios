@@ -1,4 +1,4 @@
-﻿diff --git a/Natives/MinecraftResourceDownloadTask.h b/Natives/MinecraftResourceDownloadTask.h
+diff --git a/Natives/MinecraftResourceDownloadTask.h b/Natives/MinecraftResourceDownloadTask.h
 index 7b73fbe..f6b150b 100644
 --- a/Natives/MinecraftResourceDownloadTask.h
 +++ b/Natives/MinecraftResourceDownloadTask.h
