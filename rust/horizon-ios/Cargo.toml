@@ -1,0 +1,17 @@
+[package]
+name = "horizon-ios"
+version = "0.4.7"
+edition = "2024"
+publish = false
+description = "Horizon on iOS: the game as a static library called from the launcher's ObjC bridge (crates/horizon-client/src/entry.rs is the shared startup)"
+
+[lib]
+name = "horizon_ios"
+crate-type = ["staticlib"]
+
+[dependencies]
+# 与 horizon-android 一样直接吃 horizon-client 的启动流程（entry::main），
+# 平台差异留在 horizon-client 内部：iOS 走 winit 的 UIKit 后端 + wgpu 的 Metal 后端。
+horizon-client = { path = "../horizon-client", default-features = false, features = ["audio"] }
+# 单独列出以强制打开 Metal 后端（feature 取并集）：session/window 的绘制走它。
+wgpu = { version = "30.0.1", default-features = false, features = ["metal"] }
