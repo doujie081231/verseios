@@ -29,6 +29,16 @@ jobs:
           path: horizon
           fetch-depth: 1
 
+      - name: Cache cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: horizon-ios-cargo-${{ hashFiles('horizon/Cargo.lock') }}
+          restore-keys: |
+            horizon-ios-cargo-
+
       - name: Set up Rust (aarch64-apple-ios)
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -65,13 +75,15 @@ jobs:
         run: |
           cd horizon
           python3 - <<'PY'
-          import subprocess
+          import re, subprocess
           out = subprocess.run(
               ["cargo", "tree", "-i", "wayland-backend", "--target", "aarch64-apple-ios", "-e", "normal"],
               capture_output=True, text=True,
           )
-          text = ((out.stdout or "") + (out.stderr or ""))[-2500:]
-          esc = text.replace("%", "%25").replace("\r", "").replace("\n", "%0A")
+          text = re.sub(r"\x1b\[[0-9;]*m", "", out.stdout or "")
+          lines = [l for l in text.splitlines() if l.strip() and not l.startswith("Downloaded")]
+          body = "\n".join(lines)[:3000]
+          esc = body.replace("%", "%25").replace("\r", "").replace("\n", "%0A")
           print(f"::notice title=wayland tree::{esc}")
           PY
 
