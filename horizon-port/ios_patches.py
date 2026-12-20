@@ -73,6 +73,18 @@ PATCHES = [
         "    #[cfg(not(any(target_os = \"android\", target_os = \"ios\")))]\n    let key = event.key_without_modifiers();",
         "同上：iOS 不调用 key_without_modifiers",
     ),
+    (
+        "crates/horizon-client-render/src/gfx/surface_setup.rs",
+        "    #[cfg(not(target_os = \"macos\"))]\n    let opened = match info.backend {",
+        "    #[cfg(not(any(target_os = \"macos\", target_os = \"ios\")))]\n    let opened = match info.backend {",
+        "iOS 没有 Vulkan 后端，设备打开走 wgpu 默认（Metal）",
+    ),
+    (
+        "crates/horizon-client-render/src/gfx/surface_setup.rs",
+        "    #[cfg(target_os = \"macos\")]\n    let opened = None;",
+        "    #[cfg(any(target_os = \"macos\", target_os = \"ios\"))]\n    let opened = None;",
+        "同上：iOS 复用 macOS 的无 Vulkan 分支",
+    ),
 ]
 
 
