@@ -85,6 +85,12 @@ PATCHES = [
         "    #[cfg(any(target_os = \"macos\", target_os = \"ios\"))]\n    let opened = None;",
         "同上：iOS 复用 macOS 的无 Vulkan 分支",
     ),
+    (
+        "crates/horizon-client/src/lib.rs",
+        "#![cfg_attr(not(target_os = \"android\"), forbid(unsafe_code))]",
+        "#![cfg_attr(not(any(target_os = \"android\", target_os = \"ios\")), forbid(unsafe_code))]",
+        "iOS 与 Android 一样允许引擎内部 unsafe（原生 mod 加载等平台代码）",
+    ),
 ]
 
 
