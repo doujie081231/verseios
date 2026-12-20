@@ -61,6 +61,20 @@ jobs:
       - name: Apply iOS source patches
         run: python3 self/horizon-port/ios_patches.py horizon
 
+      - name: Diagnose wayland dependency chain
+        run: |
+          cd horizon
+          python3 - <<'PY'
+          import subprocess
+          out = subprocess.run(
+              ["cargo", "tree", "-i", "wayland-backend", "--target", "aarch64-apple-ios", "-e", "normal"],
+              capture_output=True, text=True,
+          )
+          text = ((out.stdout or "") + (out.stderr or ""))[-2500:]
+          esc = text.replace("%", "%25").replace("\r", "").replace("\n", "%0A")
+          print(f"::notice title=wayland tree::{esc}")
+          PY
+
       - name: Build static lib (aarch64-apple-ios)
         run: |
           cd horizon
