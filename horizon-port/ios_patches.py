@@ -31,6 +31,30 @@ PATCHES = [
         "#[cfg(any(target_os = \"android\", target_os = \"ios\"))]\nmod arboard {",
         "让 iOS 复用 Android 的内存剪贴板回退实现",
     ),
+    (
+        "crates/horizon-hdr/src/lib.rs",
+        "#[cfg(not(target_os = \"macos\"))]\npub fn open_vulkan_device(",
+        "#[cfg(not(any(target_os = \"macos\", target_os = \"ios\")))]\npub fn open_vulkan_device(",
+        "iOS 走 Metal，wgpu-hal 没有编译 Vulkan 后端",
+    ),
+    (
+        "crates/horizon-hdr/src/lib.rs",
+        "    #[cfg(not(target_os = \"macos\"))]\n    {",
+        "    #[cfg(not(any(target_os = \"macos\", target_os = \"ios\")))]\n    {",
+        "set_metadata 的 Vulkan 分支同样不能进 iOS",
+    ),
+    (
+        "crates/horizon-hdr/src/lib.rs",
+        "    #[cfg(target_os = \"macos\")]\n    let _ = (device, surface, peak, black);",
+        "    #[cfg(any(target_os = \"macos\", target_os = \"ios\"))]\n    let _ = (device, surface, peak, black);",
+        "Metal 分支（macOS/iOS）不消费这些参数，显式忽略以免 unused 警告变错误",
+    ),
+    (
+        "crates/horizon-hdr/src/lib.rs",
+        "#[cfg(not(target_os = \"macos\"))]\nfn metadata(",
+        "#[cfg(not(any(target_os = \"macos\", target_os = \"ios\")))]\nfn metadata(",
+        "HDR 元数据只对 Vulkan 交换链有意义",
+    ),
 ]
 
 
