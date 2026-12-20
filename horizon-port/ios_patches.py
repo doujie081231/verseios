@@ -55,6 +55,24 @@ PATCHES = [
         "#[cfg(not(any(target_os = \"macos\", target_os = \"ios\")))]\nfn metadata(",
         "HDR 元数据只对 Vulkan 交换链有意义",
     ),
+    (
+        "crates/horizon-client-input/src/keybinds.rs",
+        "    #[cfg(not(target_os = \"android\"))]\n    use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;",
+        "    #[cfg(not(any(target_os = \"android\", target_os = \"ios\")))]\n    use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;",
+        "winit 的 modifier_supplement 在 iOS 后端没有实现",
+    ),
+    (
+        "crates/horizon-client-input/src/keybinds.rs",
+        "    #[cfg(target_os = \"android\")]\n    let key = event.logical_key.clone();",
+        "    #[cfg(any(target_os = \"android\", target_os = \"ios\"))]\n    let key = event.logical_key.clone();",
+        "iOS 和 Android 一样退回逻辑键，不做布局去修饰键处理",
+    ),
+    (
+        "crates/horizon-client-input/src/keybinds.rs",
+        "    #[cfg(not(target_os = \"android\"))]\n    let key = event.key_without_modifiers();",
+        "    #[cfg(not(any(target_os = \"android\", target_os = \"ios\")))]\n    let key = event.key_without_modifiers();",
+        "同上：iOS 不调用 key_without_modifiers",
+    ),
 ]
 
 
