@@ -41,7 +41,9 @@ jobs:
 
       - name: Copy the iOS entry crate into the workspace
         run: |
-          cp -R self/horizon-port horizon/crates/horizon-ios
+          mkdir -p horizon/crates/horizon-ios
+          cp self/horizon-port/Cargo.toml horizon/crates/horizon-ios/
+          cp -R self/horizon-port/src horizon/crates/horizon-ios/
           python3 - <<'PY'
           import pathlib
           p = pathlib.Path("horizon/Cargo.toml")
@@ -55,6 +57,9 @@ jobs:
               p.write_text(text)
           print("member:", '"crates/horizon-ios"' in p.read_text())
           PY
+
+      - name: Apply iOS source patches
+        run: python3 self/horizon-port/ios_patches.py horizon
 
       - name: Build static lib (aarch64-apple-ios)
         run: |

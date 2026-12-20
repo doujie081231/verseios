@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+"""Horizon 上游源码的 iOS 适配补丁。
+
+CI 每次 checkout 上游 pinned tag（Rayan-XOO/horizon android-v0.4.7）后运行本脚本：
+逐条做「精确文本替换」，替换前断言原样存在，避免上游漂移时静默改错。
+每条都要写明原因，方便上游修好后逐条删除。
+
+用法：python3 ios_patches.py <horizon 源码根目录>
+"""
+
+import pathlib
+import sys
+
+# (相对路径, 原文本, 新文本, 原因)
+PATCHES = [
+    (
+        "crates/horizon-threads/src/allocator_stats.rs",
+        "std::ffi::CStr::from_ptr(raw)",
+        "std::ffi::CStr::from_ptr(raw.cast())",
+        "Apple 平台 c_char 是 i8，而 mimalloc 的 mi_stats_get_json 返回 *mut u8",
+    ),
+]
+
+
+def main() -> int:
+    root = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "horizon")
+    failed = False
+    for rel, old, new, why in PATCHES:
+        path = root / rel
+        if not path.is_file():
+            print(f"::error title=ios patch::missing file {rel}")
+            failed = True
+            continue
+        text = path.read_text()
+        if new in text:
+            print(f"skip (already patched): {rel}")
+            continue
+        if old not in text:
+            print(f"::error title=ios patch::pattern not found in {rel}: {old}")
+            failed = True
+            continue
+        path.write_text(text.replace(old, new, 1))
+        print(f"patched {rel}: {why}")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
