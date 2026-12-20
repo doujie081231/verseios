@@ -19,6 +19,18 @@ PATCHES = [
         "std::ffi::CStr::from_ptr(raw.cast())",
         "Apple 平台 c_char 是 i8，而 mimalloc 的 mi_stats_get_json 返回 *mut u8",
     ),
+    (
+        "crates/horizon-client-input/Cargo.toml",
+        "[target.'cfg(not(target_os = \"android\"))'.dependencies]",
+        "[target.'cfg(not(any(target_os = \"android\", target_os = \"ios\")))'.dependencies]",
+        "arboard 没有 iOS 后端，且它的 wayland-data-control feature 会把 wayland-backend 拉进 iOS 依赖图",
+    ),
+    (
+        "crates/horizon-client-input/src/clipboard.rs",
+        "#[cfg(target_os = \"android\")]\nmod arboard {",
+        "#[cfg(any(target_os = \"android\", target_os = \"ios\"))]\nmod arboard {",
+        "让 iOS 复用 Android 的内存剪贴板回退实现",
+    ),
 ]
 
 
