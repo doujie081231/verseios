@@ -142,6 +142,40 @@ jobs:
           cargo +stable build --release --target aarch64-apple-ios
           ls -lh target/aarch64-apple-ios/release/libsculk_ffi.a
 
+      # Rust 版引擎（Horizon）：与 horizon-ios.yml 同一套源码补丁，产物 libhorizon_ios.a 随包链接
+      - name: Checkout Horizon port source
+        uses: actions/checkout@v4
+        with:
+          repository: Rayan-XOO/horizon
+          ref: android-v0.4.7
+          path: horizon
+          fetch-depth: 1
+
+      - name: Build Horizon engine (Rust, iosArm64)
+        run: |
+          set -e
+          mkdir -p horizon/crates/horizon-ios horizon-port/build
+          cp horizon-port/Cargo.toml horizon/crates/horizon-ios/
+          cp -R horizon-port/src horizon/crates/horizon-ios/
+          python3 - <<'PY'
+          import pathlib
+          p = pathlib.Path("horizon/Cargo.toml")
+          text = p.read_text()
+          if '"crates/horizon-ios"' not in text:
+              text = text.replace(
+                  '    "crates/horizon-release-sign",',
+                  '    "crates/horizon-release-sign",\n    "crates/horizon-ios",',
+                  1,
+              )
+              p.write_text(text)
+          PY
+          python3 horizon-port/ios_patches.py horizon
+          rustup target add aarch64-apple-ios --toolchain stable
+          cd horizon
+          cargo +stable build --release --target aarch64-apple-ios -p horizon-ios \
+            --target-dir ../horizon-port/build/target
+          ls -lh ../horizon-port/build/target/aarch64-apple-ios/release/libhorizon_ios.a
+
       # 四个 JRE 合计约 200MB，缓存解压结果后无需每次重新下载
       - name: Cache iOS JREs
         uses: actions/cache@v4

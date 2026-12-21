@@ -127,10 +127,14 @@ targets:
         LIBRARY_SEARCH_PATHS:
           - $(inherited)
           - $(SRCROOT)/../rust/sculk-ffi/target/aarch64-apple-ios/release
+          # Rust 版引擎（Horizon）：CI 在 horizon-port/build/target 下交叉编译
+          - $(SRCROOT)/../horizon-port/build/target/aarch64-apple-ios/release
         OTHER_LDFLAGS:
           - $(inherited)
           - -ObjC
           - -lsculk_ffi
+          - -lhorizon_ios
+          - -lz
           - -lc++
           - -llzma
           - -framework
@@ -163,6 +167,19 @@ targets:
           - Metal
           - -framework
           - MetalKit
+          # Horizon（Rust 引擎）：wgpu 的 Metal 交换链与 cpal 的 CoreAudio 输出
+          - -framework
+          - CoreAudio
+          - -framework
+          - AudioToolbox
+          - -framework
+          - CoreMedia
+          - -framework
+          - CoreVideo
+          - -framework
+          - IOSurface
+          - -framework
+          - CoreHaptics
           - -framework
           - Network
           - -framework
