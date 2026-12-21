@@ -16,11 +16,19 @@
 
 // horizon-port/src/lib.rs 导出的 C 入口
 extern int horizon_ios_start(const char *home);
+extern int horizon_ios_prepare(const char *home, const char *derivedUrl);
+extern const char *horizon_ios_status(void);
+extern int horizon_ios_ready(const char *home);
 extern const char *horizon_ios_version(void);
 
 static NSString *const kVerseHostRequest = @"VerseHostRequest";
 static NSString *const kEngineVersionKey = @"verse.horizon.engine";
 static NSString *const kHomeKey = @"verse.horizon.home";
+static NSString *const kStatusKey = @"verse.horizon.status";
+static NSString *const kReadyKey = @"verse.horizon.ready";
+
+/// 派生包（4MB）主地址：官网静态托管，国内直连；引擎也会优先用 home/horizon-derived.zip
+static NSString *const kDerivedUrl = @"https://verselauncher.cn/download/horizon-derived.zip";
 
 @interface VerseHorizonBridge : NSObject
 + (instancetype)shared;
@@ -46,6 +54,10 @@ static NSString *const kHomeKey = @"verse.horizon.home";
     // 引擎随包收编时把版本号备好，页面打开即可读到（不必等一次请求）
     [NSUserDefaults.standardUserDefaults setObject:@(horizon_ios_version())
                                             forKey:kEngineVersionKey];
+    // 派生数据是否已就绪：页面据此决定「下载 / 已安装」
+    NSString *home = [[self shared] defaultHome];
+    [NSUserDefaults.standardUserDefaults setObject:@(horizon_ios_ready(home.fileSystemRepresentation) == 1)
+                                            forKey:kReadyKey];
 }
 
 /// 游戏主目录：与 Java 版同一个游戏根下的 `horizon/`（版本准备流程往里写派生数据与 26.3 文件）
@@ -64,6 +76,33 @@ static NSString *const kHomeKey = @"verse.horizon.home";
     if ([action isEqualToString:@"horizon.engine"]) {
         [NSUserDefaults.standardUserDefaults setObject:@(horizon_ios_version())
                                                 forKey:kEngineVersionKey];
+    } else if ([action isEqualToString:@"horizon.status"]) {
+        const char *status = horizon_ios_status();
+        [NSUserDefaults.standardUserDefaults setObject:(status ? @(status) : @"")
+                                                forKey:kStatusKey];
+    } else if ([action isEqualToString:@"horizon.ready"]) {
+        NSString *home = info[@"home"];
+        if (![home isKindOfClass:NSString.class] || home.length == 0) {
+            home = [self defaultHome];
+        }
+        [NSUserDefaults.standardUserDefaults setObject:@(horizon_ios_ready(home.fileSystemRepresentation) == 1)
+                                                forKey:kReadyKey];
+    } else if ([action isEqualToString:@"horizon.prepare"]) {
+        NSString *home = info[@"home"];
+        if (![home isKindOfClass:NSString.class] || home.length == 0) {
+            home = [self defaultHome];
+        }
+        NSString *url = info[@"url"];
+        if (![url isKindOfClass:NSString.class] || url.length == 0) {
+            url = kDerivedUrl;
+        }
+        [NSUserDefaults.standardUserDefaults setObject:home forKey:kHomeKey];
+        [NSFileManager.defaultManager createDirectoryAtPath:home
+                                withIntermediateDirectories:YES
+                                                 attributes:nil
+                                                      error:nil];
+        NSLog(@"[Horizon] 开始准备 home=%@ pack=%@", home, url);
+        horizon_ios_prepare(home.fileSystemRepresentation, url.UTF8String);
     } else if ([action isEqualToString:@"horizon.start"]) {
         NSString *home = info[@"home"];
         if (![home isKindOfClass:NSString.class] || home.length == 0) {

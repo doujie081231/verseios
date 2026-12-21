@@ -3,13 +3,65 @@
 
 CI 每次 checkout 上游 pinned tag（Rayan-XOO/horizon android-v0.4.7）后运行本脚本：
 逐条做「精确文本替换」，替换前断言原样存在，避免上游漂移时静默改错。
-每条都要写明原因，方便上游修好后逐条删除。
+每条都写明原因，方便上游修好后逐条删除。
 
 用法：python3 ios_patches.py <horizon 源码根目录>
 """
 
 import pathlib
 import sys
+
+SETUP = "crates/horizon-client/src/android_setup.rs"
+
+# 首次准备流程要补的两个平台无关入口（iOS 走 C FFI，Android 走 JNI）
+IOS_SETUP_ENTRY = '''/// iOS 入口：在后台线程跑首次准备（与 nativeStart 等价），重复调用无副作用。
+pub fn start(home: PathBuf, url: String) {
+    {
+        let mut s = STATUS.lock().unwrap_or_else(|e| e.into_inner());
+        if s.as_ref().is_some_and(|s| s.running) {
+            return;
+        }
+        *s = Some(Status { running: true, ..Status::default() });
+    }
+    std::thread::spawn(move || {
+        let result = std::panic::catch_unwind(|| run(&home, &url))
+            .unwrap_or_else(|_| Err("internal error".into()));
+        if let Err(e) = &result {
+            log::error!("setup: {e}");
+        }
+        set(|s| {
+            s.running = false;
+            s.done = result.is_ok();
+            s.error = result.err().unwrap_or_default();
+        });
+    });
+}
+
+/// iOS 入口：状态行（stage\\tfilesDone\\tfilesTotal\\tbytesDone\\tbytesTotal\\tstate\\terror）。
+pub fn status_line() -> String {
+    let s = STATUS.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default();
+    let state = if s.running {
+        "run"
+    } else if s.done {
+        "done"
+    } else if !s.error.is_empty() {
+        "error"
+    } else {
+        "idle"
+    };
+    format!(
+        "{}\\t{}\\t{}\\t{}\\t{}\\t{}\\t{}",
+        s.stage,
+        FILES_DONE.load(Ordering::Relaxed),
+        FILES_TOTAL.load(Ordering::Relaxed),
+        BYTES_DONE.load(Ordering::Relaxed),
+        BYTES_TOTAL.load(Ordering::Relaxed),
+        state,
+        s.error.replace('\\t', " ")
+    )
+}
+
+fn jstring(env: &mut jni::JNIEnv'''
 
 # (相对路径, 原文本, 新文本, 原因)
 PATCHES = [
@@ -91,6 +143,29 @@ PATCHES = [
         "#![cfg_attr(not(any(target_os = \"android\", target_os = \"ios\")), forbid(unsafe_code))]",
         "iOS 与 Android 一样允许引擎内部 unsafe（原生 mod 加载等平台代码）",
     ),
+    (SETUP, "fn run(home: &Path, derived: &str) -> Result<(), String> {", "pub fn run(home: &Path, derived: &str) -> Result<(), String> {",
+     "iOS 复用同一份准备实现，需要公开 run"),
+    (SETUP, "fn jstring(env: &mut jni::JNIEnv", IOS_SETUP_ENTRY,
+     "给 iOS 补上准备入口与状态读取（Android 走 JNI，这里走 C FFI）"),
+    (SETUP, "fn jstring(env: &mut jni::JNIEnv",
+     "#[cfg(target_os = \"android\")]\nfn jstring(env: &mut jni::JNIEnv",
+     "jni 只在 Android 目标存在"),
+    (SETUP,
+     "#[unsafe(no_mangle)]\nextern \"system\" fn Java_dev_horizonlab_horizon_SetupActivity_nativeReady(",
+     "#[cfg(target_os = \"android\")]\n#[unsafe(no_mangle)]\nextern \"system\" fn Java_dev_horizonlab_horizon_SetupActivity_nativeReady(",
+     "JNI 导出仅 Android 编译"),
+    (SETUP,
+     "#[unsafe(no_mangle)]\nextern \"system\" fn Java_dev_horizonlab_horizon_SetupActivity_nativeDefaultUrl",
+     "#[cfg(target_os = \"android\")]\n#[unsafe(no_mangle)]\nextern \"system\" fn Java_dev_horizonlab_horizon_SetupActivity_nativeDefaultUrl",
+     "JNI 导出仅 Android 编译"),
+    (SETUP,
+     "#[unsafe(no_mangle)]\nextern \"system\" fn Java_dev_horizonlab_horizon_SetupActivity_nativeStart(",
+     "#[cfg(target_os = \"android\")]\n#[unsafe(no_mangle)]\nextern \"system\" fn Java_dev_horizonlab_horizon_SetupActivity_nativeStart(",
+     "JNI 导出仅 Android 编译"),
+    (SETUP,
+     "#[unsafe(no_mangle)]\nextern \"system\" fn Java_dev_horizonlab_horizon_SetupActivity_nativeStatus",
+     "#[cfg(target_os = \"android\")]\n#[unsafe(no_mangle)]\nextern \"system\" fn Java_dev_horizonlab_horizon_SetupActivity_nativeStatus",
+     "JNI 导出仅 Android 编译"),
 ]
 
 
@@ -108,7 +183,7 @@ def main() -> int:
             print(f"skip (already patched): {rel}")
             continue
         if old not in text:
-            print(f"::error title=ios patch::pattern not found in {rel}: {old}")
+            print(f"::error title=ios patch::pattern not found in {rel}: {old[:80]}")
             failed = True
             continue
         path.write_text(text.replace(old, new, 1))

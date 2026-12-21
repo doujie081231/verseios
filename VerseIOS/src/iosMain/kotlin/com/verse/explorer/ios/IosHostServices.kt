@@ -663,6 +663,89 @@ internal fun installIosHostServices() {
     VerseTunnelProvider.service = IosTunnelService()
     VerseModpackProvider.service = IosModpackService()
     VerseFeedbackProvider.service = IosFeedbackService()
+    com.verse.explorer.app.ui.host.VerseHorizonProvider.service = IosHorizonService()
+}
+
+/**
+ * Rust 版（Horizon）：引擎静态库随包收编，ObjC 桥（VerseHorizonBridge）负责 C 调用。
+ *
+ * 准备流程（约 700MB）在引擎后台线程跑，状态行格式与 Android 的 nativeStatus 一致：
+ * `stage\tfilesDone\tfilesTotal\tbytesDone\tbytesTotal\tstate\terror`。
+ */
+internal class IosHorizonService : com.verse.explorer.app.ui.host.VerseHorizonService {
+
+    override fun engineVersion(): String {
+        hostRequest("horizon.engine")
+        return defaults.stringForKey("verse.horizon.engine").orEmpty()
+    }
+
+    override fun isInstalled(): Boolean {
+        hostRequest("horizon.ready")
+        return defaults.boolForKey("verse.horizon.ready")
+    }
+
+    override fun install(
+        onStage: (String, Float) -> Unit,
+        onResult: (Boolean, String?) -> Unit
+    ) {
+        hostRequest("horizon.prepare")
+        onStage("正在准备游戏文件（约 700MB）…", -1f)
+        poll(onStage, onResult)
+    }
+
+    override fun launch() {
+        hostRequest("horizon.start")
+    }
+
+    private fun poll(
+        onStage: (String, Float) -> Unit,
+        onResult: (Boolean, String?) -> Unit
+    ) {
+        hostRequest("horizon.status")
+        val raw = defaults.stringForKey("verse.horizon.status").orEmpty()
+        val parts = raw.split("\t")
+        val stage = parts.getOrNull(0).orEmpty()
+        val filesDone = parts.getOrNull(1)?.toLongOrNull() ?: 0L
+        val filesTotal = parts.getOrNull(2)?.toLongOrNull() ?: 0L
+        val bytesDone = parts.getOrNull(3)?.toLongOrNull() ?: 0L
+        val bytesTotal = parts.getOrNull(4)?.toLongOrNull() ?: 0L
+        val state = parts.getOrNull(5).orEmpty()
+        val error = parts.getOrNull(6).orEmpty()
+        val fraction = when {
+            bytesTotal > 0 -> (bytesDone.toFloat() / bytesTotal).coerceIn(0f, 1f)
+            filesTotal > 0 -> (filesDone.toFloat() / filesTotal).coerceIn(0f, 1f)
+            else -> -1f
+        }
+        when (state) {
+            "done" -> onResult(true, null)
+            "error" -> onResult(false, error.ifBlank { "准备失败" })
+            else -> {
+                onStage(stageLabel(stage), fraction)
+                dispatchDelay(0.6) { poll(onStage, onResult) }
+            }
+        }
+    }
+
+    private fun stageLabel(stage: String): String = when (stage) {
+        "version" -> "检查游戏版本"
+        "client" -> "下载客户端 jar"
+        "index" -> "下载资源索引"
+        "assets" -> "下载资源文件"
+        "extract" -> "解包游戏数据"
+        "derived" -> "解包派生数据"
+        "done" -> "准备完成"
+        else -> "正在准备游戏文件…"
+    }
+}
+
+/** 主队列延时执行：准备流程的轮询用（不阻塞 UI 线程） */
+@OptIn(ExperimentalForeignApi::class)
+private fun dispatchDelay(seconds: Double, block: () -> Unit) {
+    val nanos = (seconds * 1_000_000_000.0).toLong()
+    platform.darwin.dispatch_after(
+        platform.darwin.dispatch_time(0uL, nanos),
+        platform.darwin.dispatch_get_main_queue()
+    ) { block() }
 }
 
 /** 整合包：状态由 ObjC 安装链路写入 NSUserDefaults，这里只负责读取 */

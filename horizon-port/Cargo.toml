@@ -13,5 +13,12 @@ crate-type = ["staticlib"]
 # 与 horizon-android 一样直接吃 horizon-client 的启动流程（entry::main），
 # 平台差异留在 horizon-client 内部：iOS 走 winit 的 UIKit 后端 + wgpu 的 Metal 后端。
 horizon-client = { path = "../horizon-client", default-features = false, features = ["audio"] }
+# 首次准备流程（复用 horizon-client 的 android_setup.rs）：Mojang 文件 + 派生包
+horizon-prepare = { path = "../horizon-prepare" }
+ureq = { version = "2", default-features = false, features = ["tls"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+sha1 = "0.10"
+serde_json = { version = "1", features = ["raw_value"] }
+log = "0.4"
 # 单独列出以强制打开 Metal 后端（feature 取并集）：session/window 的绘制走它。
 wgpu = { version = "30.0.1", default-features = false, features = ["metal"] }
