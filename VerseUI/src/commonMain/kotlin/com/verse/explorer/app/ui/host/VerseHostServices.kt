@@ -23,7 +23,7 @@ data class VerseAccountUi(
 
 /** 已安装版本（原版 / 加载器 / 整合包）的展示模型 */
 data class VerseInstalledVersionUi(
-    /** 版本 id；整合包为 profile:<名称> */
+    /** 版本 id；整合包为 profile:<名称>（仅 isModpack=true 时的展示约定，不用于平台判断） */
     val id: String,
     val displayName: String = id,
     /** release / snapshot / old */
@@ -37,7 +37,17 @@ data class VerseInstalledVersionUi(
     /** 卡片信息行：安装体积 / 状态说明 */
     val info: String = "",
     /** 是否为当前选中的启动版本 */
-    val selected: Boolean = false
+    val selected: Boolean = false,
+    /** 版本摘要（平台元数据里的一句话描述）；空串表示没写 */
+    val summary: String = "",
+    /** 是否置顶：列表里优先展示 */
+    val pinned: Boolean = false,
+    /** 是否已添加到主页卡片 */
+    val onHomeCard: Boolean = false,
+    /** 名称后的标签文字，如「Rust」；null 表示不加标签 */
+    val badge: String? = null,
+    /** 强调色 key（共享层映射到 VerseColors，目前支持 "rust"）；null 表示用默认卡片配色 */
+    val accentKey: String? = null
 )
 
 /** 已安装版本页：列表 / 选择 / 启动 / 删除 */
@@ -46,10 +56,201 @@ interface VerseInstalledVersionService {
     fun select(id: String)
     fun launch(id: String)
     fun delete(id: String)
+
+    // ---- 以下为可选能力：不实现时共享页不显示对应入口，iOS 侧无需改动 ----
+
+    /** 置顶开关（列表排序由实现的 [list] 决定） */
+    fun setPinned(id: String, pinned: Boolean) = Unit
+
+    /** 添加到主页卡片 / 从主页移除 */
+    fun setHomeCard(id: String, on: Boolean) = Unit
+
+    /** 删除并回报结果：失败原因回给页面（如「版本目录被占用」）；默认转调 [delete] 并视为成功 */
+    fun delete(id: String, onResult: (Boolean, String?) -> Unit) {
+        delete(id)
+        onResult(true, null)
+    }
+
+    /** 可切换的游戏目录（绝对路径 -> 展示名）；空表示该平台没有多目录概念 */
+    fun gameDirs(): List<Pair<String, String>> = emptyList()
+
+    /** 当前激活的游戏目录；null 表示内置默认目录 */
+    fun activeGameDir(): String? = null
+
+    /** 切换游戏目录；空串表示回到内置默认目录 */
+    fun switchGameDir(path: String) = Unit
+
+    /** 移除已添加的游戏目录（不删文件） */
+    fun removeGameDir(path: String) = Unit
+
+    /** 弹出系统目录选择器，添加一个游戏目录 */
+    fun addGameDir() = Unit
+
+    /** 在文件浏览器里打开游戏目录根；不支持的平台为空操作 */
+    fun openGameDir() = Unit
+
+    /** 可清理项预览文案（逐行，页面对话框原样拼接）；空表示没有可清理内容 */
+    fun cleanupPreview(): List<String> = emptyList()
+
+    /** 执行清理：作用于上一次 [cleanupPreview] 的结果 */
+    fun cleanup() = Unit
+
+    /** 弹出系统文件选择器导入整合包 */
+    fun importModpack() = Unit
 }
 
 object VerseInstalledVersionProvider {
     var service: VerseInstalledVersionService? = null
+}
+
+/**
+ * 单个版本的独立启动设置。
+ *
+ * 字段与 Android 的 `VersionSettingsRepository.VersionSettings` 一一对应，默认值逐字一致，
+ * 这样平台侧只需做字段搬运，页面不需要知道任何平台默认值。
+ */
+data class VerseVersionSettingsUi(
+    /** 是否跟随全局启动设置（false = 本版本独立设置生效） */
+    val usesGlobal: Boolean = true,
+    /** 定向 Java 运行时名；"Auto" 表示自动选择 */
+    val java: String = "Auto",
+    val maxMemory: Int = 0,
+    val minMemory: Int = 0,
+    val autoMemory: Boolean = true,
+    val javaArgs: String = "",
+    val minecraftArgs: String = "",
+    val notCheckJVM: Boolean = false,
+    val notCheckGame: Boolean = false,
+    val notCheckMod: Boolean = false,
+    /** 启动后直接进入的服务器（ip 或 ip:端口） */
+    val serverIp: String = "",
+    val isolateGameDir: Boolean = true,
+    /** default / opengl / vulkan */
+    val graphicsBackend: String = "default",
+    /** true = 系统驱动，false = turnip */
+    val vkDriverSystem: Boolean = false,
+    val renderer: String = "",
+    val driver: String = "",
+    val debugLog: Boolean = false,
+    val forceResolution: Boolean = false,
+    val width: Int = 0,
+    val height: Int = 0,
+    /** 触控布局文件名；空 = 默认布局 */
+    val controller: String = ""
+)
+
+/** 版本概览数据：标题 / 副标题 / 描述与图标刷新令牌 */
+data class VerseVersionOverviewUi(
+    val displayName: String = "",
+    val subtitle: String = "",
+    /** release / snapshot / old：决定版本图标与配色 */
+    val kind: String = "release",
+    /** 加载器提示：决定版本图标上的加载器标志 */
+    val loaderHint: String? = null,
+    /** 版本摘要（≤120 字） */
+    val summary: String = "",
+    /** 自定义信息（≤500 字） */
+    val customInfo: String = "",
+    /** 图标缓存令牌：变化时重新读取版本图标 */
+    val iconReloadKey: Int = 0
+)
+
+/** 跟随全局时展示的全局启动设置摘要 */
+data class VerseGlobalLaunchSummaryUi(
+    val graphicsBackend: String = "",
+    val renderer: String = "",
+    val memory: String = "",
+    val debugLog: String = ""
+)
+
+/** 可配置渲染器（目前是 MobileGlues）的驱动参数入口 */
+data class VerseRendererConfigUi(
+    val rendererId: String = "",
+    val rendererName: String = "",
+    val description: String = ""
+)
+
+/** 版本设置页的可选子页：页面只负责导航，内容由平台注入 */
+data class VerseVersionSubPage(
+    /** 子页键，回传给 subPageContent / onSubPageClick */
+    val key: String,
+    val label: String
+)
+
+/**
+ * 「版本设置」页的平台能力：概览（描述/图标/重命名/导出/文件夹/删除）与
+ * 版本独立配置（渲染器 / 图形 API / Java / 内存 / 参数 …）。
+ *
+ * 全部方法都有默认实现：平台不接入时页面只显示共享层能自解释的部分（iOS 保持现状）。
+ */
+interface VerseVersionSettingsService {
+    /** 读取某个版本的独立设置 */
+    fun versionSettings(id: String): VerseVersionSettingsUi = VerseVersionSettingsUi()
+
+    /** 保存某个版本的独立设置 */
+    fun saveVersionSettings(id: String, settings: VerseVersionSettingsUi) = Unit
+
+    /** 从全局设置派生一份独立设置并返回（「启用版本独立设置」开关） */
+    fun specialize(id: String): VerseVersionSettingsUi = versionSettings(id)
+
+    /** 清除该版本的全部独立设置，回到跟随全局 */
+    fun globalize(id: String) = Unit
+
+    /** 概览数据（标题/副标题/摘要/自定义信息） */
+    fun overview(id: String): VerseVersionOverviewUi = VerseVersionOverviewUi(displayName = id)
+
+    fun saveSummary(id: String, summary: String) = Unit
+
+    fun saveCustomInfo(id: String, info: String) = Unit
+
+    /** 重命名版本（目录 + 版本 json + 选中记录 + 元数据一并迁移）；失败原因回给页面 */
+    fun rename(id: String, newName: String, onResult: (Boolean, String?) -> Unit) = onResult(false, null)
+
+    /** 选择并写入自定义版本图标 */
+    fun setVersionIcon(id: String) = Unit
+
+    /** 导出该版本目录为 zip */
+    fun exportVersion(id: String) = Unit
+
+    /** 打开版本目录（sub 为空 = 版本根目录，否则为 saves/mods 等子目录） */
+    fun openVersionFolder(id: String, sub: String) = Unit
+
+    /** 用其它应用打开版本目录 */
+    fun openVersionWithOtherApp(id: String) = Unit
+
+    /** 删除版本；失败原因回给页面 */
+    fun deleteVersion(id: String, onResult: (Boolean, String?) -> Unit) = onResult(false, null)
+
+    /** 图形 API 选项（id -> 展示名） */
+    fun graphicsBackendOptions(): List<Pair<String, String>> = emptyList()
+
+    /** Vulkan 驱动器选项（id -> 展示名） */
+    fun vulkanDriverOptions(): List<Pair<String, String>> = emptyList()
+
+    /** 触控布局选项（文件名 -> 展示名，不含「默认布局」项） */
+    fun controlLayoutChoices(): List<Pair<String, String>> = emptyList()
+
+    /** Java 运行时选项（运行时名 -> 展示名，不含「自动选择」项） */
+    fun javaRuntimeChoices(): List<Pair<String, String>> = emptyList()
+
+    /** 内存输入的建议范围（MB）；仅作提示，不做强制截断 */
+    fun memoryRange(): IntRange = 512..4096
+
+    /** 渲染器选项（id -> 展示名，不含「跟随全局设置」项） */
+    fun rendererChoices(): List<Pair<String, String>> = emptyList()
+
+    /** 跟随全局时的只读摘要 */
+    fun globalLaunchSummary(): VerseGlobalLaunchSummaryUi = VerseGlobalLaunchSummaryUi()
+
+    /** 可配置渲染器的入口信息；null = 当前生效渲染器没有可调参数 */
+    fun rendererConfig(id: String): VerseRendererConfigUi? = null
+
+    /** 打开渲染器参数配置（平台弹窗） */
+    fun openRendererConfig(id: String) = Unit
+}
+
+object VerseVersionSettingsProvider {
+    var service: VerseVersionSettingsService? = null
 }
 
 /** 账户管理：列表 / 新增离线 / 选择 / 删除 / 微软登录 */

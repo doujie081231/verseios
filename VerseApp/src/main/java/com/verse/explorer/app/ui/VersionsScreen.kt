@@ -1,6 +1,8 @@
 package com.verse.explorer.app.ui
 
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
@@ -24,6 +26,7 @@ import androidx.navigation.NavHostController
 import com.verse.explorer.app.horizon.HorizonDatagenVersion
 import com.verse.explorer.app.horizon.HorizonLauncher
 import com.verse.explorer.app.horizon.HorizonPrep
+import com.verse.explorer.app.ui.host.VerseHorizonPage
 import com.verse.explorer.app.ui.resources.DownloadPageFrame
 import com.verse.explorer.app.ui.resources.VersionListItemUi
 import com.verse.explorer.app.ui.resources.VersionsList
@@ -96,7 +99,12 @@ fun VersionsScreen(
         loading = uiState.isLoading
     ) {
         if (selectedTab == HORIZON_TAB) {
-            HorizonScreen(Modifier.fillMaxSize())
+            VerseHorizonPage(
+                Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+            )
         } else {
             VersionsList(
                 items = items,

@@ -109,6 +109,8 @@ class VerseApplication : Application(), ImageLoaderFactory {
         }
         com.verse.explorer.app.ui.VersePlatformServices.versionName = BuildConfig.VERSION_NAME
         com.verse.explorer.app.ui.VersePlatformServices.versionCode = BuildConfig.VERSION_CODE
+        // 共享一级页面的宿主服务（Rust 版 / Horizon 等）：Android 实现注册到 VerseHorizonProvider
+        com.verse.explorer.app.host.installAndroidHostServices(this)
         // 共享层的主页版本图标：整合包作者图标从游戏目录读取
         com.verse.explorer.app.ui.home.HomeVersionIconLoader.loader = { versionId ->
             runCatching {
