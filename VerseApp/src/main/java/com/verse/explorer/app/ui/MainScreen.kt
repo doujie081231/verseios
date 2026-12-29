@@ -187,7 +187,7 @@ fun MainScreen(
             composable(Screen.ResourcePacks.route) { ResourcePacksScreen(navController) }
             composable(Screen.Shaders.route) { ShadersScreen(navController) }
             composable(Screen.Settings.route) { SettingsScreen(navController) }
-            composable(Screen.Accounts.route) { AccountsScreen(navController) }
+            composable(Screen.Accounts.route) { AccountsRoute(navController) }
             composable("skin_library") { SkinLibraryScreen(navController) }
             composable(Screen.Lan.route) { LanScreen(navController) }
             composable(Screen.Transfer.route) { TransferScreen() }

@@ -8,8 +8,7 @@ package com.verse.explorer.app.ui.host
  */
 
 /** 账户摘要：两端共用展示模型 */
-data class VerseAccountUi(
-    /** 账户文件名 / 唯一键 */
+data class VerseAccountUi(    /** 账户文件名 / 唯一键 */
     val id: String,
     val username: String,
     /** microsoft / offline */
@@ -253,6 +252,19 @@ object VerseVersionSettingsProvider {
     var service: VerseVersionSettingsService? = null
 }
 
+/** 外置登录（authlib / 皮肤站）账号下的可选角色 */
+data class VerseAuthlibProfileUi(
+    val name: String = "",
+    val id: String = ""
+)
+
+/** 外置登录服务器验证结果 */
+data class VerseAuthlibServerUi(
+    val success: Boolean = false,
+    val name: String = "",
+    val description: String = ""
+)
+
 /** 账户管理：列表 / 新增离线 / 选择 / 删除 / 微软登录 */
 interface VerseAccountService {
     fun list(): List<VerseAccountUi>
@@ -260,6 +272,54 @@ interface VerseAccountService {
     fun select(username: String, onResult: (Boolean, String?) -> Unit)
     fun delete(username: String)
     fun loginMicrosoft(onResult: (Boolean, String?) -> Unit)
+
+    // ---- 以下为可选能力：不实现时共享页不显示对应入口，iOS 侧无需改动 ----
+
+    /** 是否支持外置登录（authlib / 皮肤站） */
+    fun supportsAuthlib(): Boolean = false
+
+    /** 是否支持 Verse 皮肤站快捷登录（设备码 + 内置浏览器授权） */
+    fun supportsVerseQuickLogin(): Boolean = false
+
+    /** 外置登录地址的预填值（通常是皮肤站的 yggdrasil 根） */
+    fun authlibDefaultServer(): String = ""
+
+    /** 快捷登录展示用的服务器主机名（如 verselabs.cn） */
+    fun verseQuickServerLabel(): String = ""
+
+    /** 验证外置登录服务器；[onResult] 回传服务器名称与描述 */
+    fun verifyAuthlibServer(server: String, onResult: (VerseAuthlibServerUi) -> Unit) =
+        onResult(VerseAuthlibServerUi())
+
+    /** 账号密码登录，取回该账号下的可选角色 */
+    fun loginAuthlib(
+        server: String,
+        username: String,
+        password: String,
+        onProfiles: (List<VerseAuthlibProfileUi>) -> Unit,
+        onError: (String) -> Unit
+    ) = onError("外置登录不可用")
+
+    /** 选定角色完成登录 */
+    fun completeAuthlib(
+        server: String,
+        username: String,
+        password: String,
+        profile: VerseAuthlibProfileUi,
+        onResult: (Boolean, String?) -> Unit
+    ) = onResult(false, "外置登录不可用")
+
+    /**
+     * Verse 皮肤站快捷登录：授权在平台的内置浏览器里完成，状态通过 [onState] 回传。
+     * phase：requesting / waiting / success / failed / cancelled，message：失败原因或成功账户名。
+     */
+    fun loginVerseQuick(onState: (String, String?) -> Unit) = Unit
+
+    /** 取消快捷登录（关闭内置浏览器时调用） */
+    fun cancelVerseQuick() = Unit
+
+    /** 皮肤库入口：返回 true 表示平台自己接管（页面不再展示内置皮肤库） */
+    fun openSkinLibrary(): Boolean = false
 }
 
 object VerseAccountProvider {

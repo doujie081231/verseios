@@ -26,6 +26,9 @@ import com.verse.explorer.app.ui.renameVersion
 import com.verse.explorer.app.ui.settingsLastVersion
 import com.verse.explorer.app.ui.toast
 import com.verse.explorer.app.ui.versionTypeLabel
+import com.verse.explorer.app.viewmodel.AccountsViewModel
+import com.verse.explorer.app.viewmodel.MicrosoftLoginState
+import com.verse.explorer.app.viewmodel.VerseLoginState
 import com.verse.explorer.app.viewmodel.VersionsViewModel
 import com.verse.explorer.core.config.GameConfig
 import com.verse.explorer.core.data.SettingsRepository
@@ -34,7 +37,15 @@ import com.verse.explorer.core.data.VersionSettingsRepository
 import com.verse.explorer.core.java.JavaRuntimeManager
 import com.verse.explorer.core.version.MinecraftVersion
 import com.verse.explorer.core.version.VersionType
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
 import com.verse.explorer.app.ui.host.VerseGlobalLaunchSummaryUi
+import com.verse.explorer.app.ui.host.VerseAccountProvider
+import com.verse.explorer.app.ui.host.VerseAccountService
+import com.verse.explorer.app.ui.host.VerseAccountUi
+import com.verse.explorer.app.ui.host.VerseAuthlibProfileUi
+import com.verse.explorer.app.ui.host.VerseAuthlibServerUi
 import com.verse.explorer.app.ui.host.VerseRendererConfigUi
 import com.verse.explorer.app.ui.host.VerseVersionOverviewUi
 import com.verse.explorer.app.ui.host.VerseVersionSettingsProvider
@@ -59,6 +70,7 @@ internal fun installAndroidHostServices(context: Context) {
     VerseHorizonProvider.service = AndroidHorizonService(appContext)
     VerseInstalledVersionProvider.service = AndroidInstalledVersionService(appContext)
     VerseVersionSettingsProvider.service = AndroidVersionSettingsService(appContext)
+    VerseAccountProvider.service = AndroidAccountService(appContext)
 }
 
 /**
@@ -81,6 +93,9 @@ internal object AndroidHostPickerBridge {
 
     /** 打开渲染器参数配置弹窗 */
     var onOpenRendererConfig: ((String, String) -> Unit)? = null
+
+    /** 打开皮肤库（Android 的 SkinLibraryScreen） */
+    var onOpenSkinLibrary: (() -> Unit)? = null
 }
 
 /**
@@ -557,6 +572,211 @@ internal class AndroidVersionSettingsService(private val context: Context) : Ver
         width = width,
         height = height,
         controller = controller
+    )
+}
+
+/**
+ * 「账户」的 Android 实现：包住现有的 [AccountsViewModel]（AccountManager / 微软设备码 /
+ * authlib 皮肤站 / Verse 快捷登录状态机），共享页只拿到展示模型与结果回调。
+ *
+ * 内置浏览器的 WebView 覆盖层属于平台 UI，由路由组合体观察 [AccountsViewModel] 的状态渲染。
+ */
+internal class AndroidAccountService(private val context: Context) : VerseAccountService {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private val viewModel: AccountsViewModel
+        get() = AccountsViewModel.shared(context as Application)
+
+    /** Verse 快捷登录的状态观察任务（取消时一并停掉轮询） */
+    private var verseJob: Job? = null
+
+    override fun list(): List<VerseAccountUi> {
+        // 与旧页 LaunchedEffect 一致：每次刷新都重新读库
+        runCatching { kotlinx.coroutines.runBlocking { viewModel.loadAccounts() } }
+        return viewModel.accounts.value.map { it.toUi() }
+    }
+
+    override fun createOffline(username: String, onResult: (Boolean, String?) -> Unit) {
+        scope.launch {
+            runCatching { viewModel.createOfflineAccount(username) }
+                .onSuccess { onResult(true, "已添加离线账户 $username") }
+                .onFailure { onResult(false, it.message ?: "添加失败") }
+        }
+    }
+
+    override fun select(username: String, onResult: (Boolean, String?) -> Unit) {
+        val account = viewModel.accounts.value.firstOrNull { it.username == username }
+        if (account == null) {
+            onResult(false, "账户不存在")
+            return
+        }
+        scope.launch {
+            runCatching { viewModel.selectAccount(account.id) }
+                .onSuccess { onResult(true, null) }
+                .onFailure { onResult(false, it.message ?: "切换失败") }
+        }
+    }
+
+    override fun delete(username: String) {
+        val account = viewModel.accounts.value.firstOrNull { it.username == username } ?: return
+        scope.launch { runCatching { viewModel.removeAccount(account.id) } }
+    }
+
+    override fun loginMicrosoft(onResult: (Boolean, String?) -> Unit) {
+        scope.launch {
+            try {
+                // 设备码 + 轮询由 ViewModel 负责；路由组合体据 Polling 状态弹出内置浏览器
+                val deviceCode = viewModel.getDeviceCode()
+                viewModel.startMicrosoftLogin(deviceCode)
+                val terminal = viewModel.microsoftLoginState
+                    .filter {
+                        it is MicrosoftLoginState.Success ||
+                            it is MicrosoftLoginState.Failed ||
+                            it is MicrosoftLoginState.Cancelled
+                    }
+                    .first()
+                when (terminal) {
+                    is MicrosoftLoginState.Success ->
+                        onResult(true, "微软账号登录成功：${terminal.account.username}")
+                    is MicrosoftLoginState.Failed ->
+                        onResult(false, terminal.message)
+                    else -> onResult(false, "已取消登录")
+                }
+                viewModel.resetMicrosoftLogin()
+            } catch (e: Exception) {
+                onResult(false, e.message ?: "微软登录失败")
+            }
+        }
+    }
+
+    override fun supportsAuthlib(): Boolean = true
+
+    override fun supportsVerseQuickLogin(): Boolean = true
+
+    override fun authlibDefaultServer(): String =
+        com.verse.explorer.core.account.VerseQuickLogin.DEFAULT_SERVER
+
+    override fun verseQuickServerLabel(): String =
+        authlibDefaultServer()
+            .removePrefix("https://")
+            .removePrefix("http://")
+            .substringBefore("/")
+
+    override fun verifyAuthlibServer(server: String, onResult: (VerseAuthlibServerUi) -> Unit) {
+        scope.launch {
+            val info = runCatching { viewModel.verifyAuthlibServer(server) }.getOrNull()
+            onResult(
+                VerseAuthlibServerUi(
+                    success = info?.success == true,
+                    name = info?.serverName.orEmpty(),
+                    description = info?.description.orEmpty()
+                )
+            )
+        }
+    }
+
+    override fun loginAuthlib(
+        server: String,
+        username: String,
+        password: String,
+        onProfiles: (List<VerseAuthlibProfileUi>) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        scope.launch {
+            try {
+                val result = viewModel.authenticateAuthlib(server, username, password)
+                val account = result.account
+                val profiles = result.profiles
+                when {
+                    // 单角色：直接落库，无需再选角色
+                    result.success && account != null -> {
+                        viewModel.addAccount(account.copy(selected = true))
+                        onProfiles(emptyList())
+                    }
+                    !profiles.isNullOrEmpty() ->
+                        onProfiles(profiles.map { VerseAuthlibProfileUi(it.name, it.id) })
+                    else -> onError(result.error ?: "登录失败")
+                }
+            } catch (e: Exception) {
+                onError(e.message ?: "登录失败")
+            }
+        }
+    }
+
+    override fun completeAuthlib(
+        server: String,
+        username: String,
+        password: String,
+        profile: VerseAuthlibProfileUi,
+        onResult: (Boolean, String?) -> Unit
+    ) {
+        scope.launch {
+            try {
+                val result = viewModel.authenticateAuthlibWithProfile(server, username, password, profile.id)
+                val account = result.account
+                if (result.success && account != null) {
+                    viewModel.addAccount(account.copy(selected = true))
+                    onResult(true, "已添加 ${profile.name}")
+                } else {
+                    onResult(false, result.error ?: "登录失败")
+                }
+            } catch (e: Exception) {
+                onResult(false, e.message ?: "登录失败")
+            }
+        }
+    }
+
+    override fun loginVerseQuick(onState: (String, String?) -> Unit) {
+        verseJob?.cancel()
+        verseJob = scope.launch {
+            viewModel.startVerseLogin()
+            viewModel.verseLoginState.collect { state ->
+                when (state) {
+                    is VerseLoginState.Requesting -> onState("requesting", null)
+                    is VerseLoginState.Waiting -> onState("waiting", null)
+                    is VerseLoginState.Success -> {
+                        onState("success", state.account.username)
+                        verseJob?.cancel()
+                    }
+                    is VerseLoginState.Failed -> {
+                        onState("failed", state.message)
+                        verseJob?.cancel()
+                    }
+                    is VerseLoginState.Cancelled -> {
+                        onState("cancelled", null)
+                        verseJob?.cancel()
+                    }
+                    else -> Unit
+                }
+            }
+        }
+    }
+
+    override fun cancelVerseQuick() {
+        verseJob?.cancel()
+        verseJob = null
+        runCatching { viewModel.cancelVerseLogin() }
+    }
+
+    override fun openSkinLibrary(): Boolean {
+        val open = AndroidHostPickerBridge.onOpenSkinLibrary ?: return false
+        open()
+        return true
+    }
+
+    /** 账户模型 → 共享展示模型 */
+    private fun com.verse.explorer.core.account.Account.toUi() = VerseAccountUi(
+        id = id.toString(),
+        username = username,
+        type = type.name.lowercase(),
+        detail = when (type.name.lowercase()) {
+            "microsoft" -> loginUsername.orEmpty()
+            "authlib" -> serverUrl.orEmpty()
+            else -> ""
+        },
+        selected = selected,
+        uuid = uuid
     )
 }
 
