@@ -100,7 +100,31 @@ jobs:
       - name: Build Kotlin framework (iosArm64)
         run: |
           chmod +x gradlew
-          ./gradlew :VerseIOS:linkReleaseFrameworkIosArm64 --no-daemon --stacktrace
+          set -o pipefail
+          ./gradlew :VerseIOS:linkReleaseFrameworkIosArm64 --no-daemon --stacktrace 2>&1 | tee kotlin-build.log
+
+      # Actions 日志下载需要仓库 admin；失败时把编译错误以 annotation 外泄，便于无权限排查
+      - name: Publish Kotlin build errors as annotations
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          import pathlib, re
+          log = pathlib.Path("kotlin-build.log")
+          if not log.exists():
+              raise SystemExit(0)
+          text = re.sub(r"\x1b\[[0-9;]*m", "", log.read_text(errors="replace"))
+          lines = text.splitlines()
+          picked = []
+          for i, line in enumerate(lines):
+              if re.match(r"^e: |^error:", line) or "Compilation error" in line:
+                  picked.extend(lines[i:i + 4])
+                  picked.append("---")
+          if not picked:
+              picked = lines[-60:]
+          msg = "\n".join(picked)[-3500:]
+          esc = msg.replace("%", "%25").replace("\r", "").replace("\n", "%0A")
+          print(f"::error title=kotlin framework::{esc}")
+          PY
 
       # 只编译引擎运行期真正 dlopen 的两个 dylib：ANGLE 渲染器与 AWT 桥
       - name: Build Amethyst native libs
