@@ -12,5 +12,7 @@
 | D-006 | 添加账户弹窗 | Android 是底部 sheet：微软登录需要先点「获取设备码」再打开内置浏览器，弹窗第 2 步显示验证码与轮询状态 | 共享页是居中 AlertDialog：点「开始登录」即申请设备码并直接打开平台内置浏览器，验证码在浏览器页的右下角卡片显示 | 共享层没有设备码/WebView 能力，微软登录完全交给平台 `loginMicrosoft` | 授权页与验证码卡片仍由平台提供（Android 保持原样），文案一致；差异仅为弹窗形态与少一次点击 | 待消除（可加"获取设备码"二次确认） | — |
 | D-007 | 外置登录（authlib）单角色 | `authenticateAuthlib` 返回账号时直接落库并关闭弹窗，无提示 | 共享页收到空角色列表后关闭并刷新，额外显示一条成功提示 | 契约 `loginAuthlib` 只有 onProfiles/onError 两个出口 | 用户可见结果一致（账户已添加并选中），仅多一条提示语 | 待消除 | — |
 | D-008 | 账户页（iOS） | 外置登录（Authlib）、Verse 皮肤站快捷登录、账户详情里的皮肤/披风编辑、皮肤库 | iOS 只有微软/离线登录；`supportsAuthlib()/supportsVerseQuickLogin()` 默认 false，外置登录与快捷登录入口不出现；详情页用内置实现 | iOS 尚无 authlib-injector 与皮肤站能力 | 阶段 3/G 在 iOS 补齐；当前 iOS 行为与迁移前完全一致 | 待消除（阶段未迁移） | — |
+| D-009 | 下载 / 版本列表页 | Android 走共享 `VerseVersionCatalogPage`（`DownloadPageFrame` + `VersionsList` + 共享 `VerseHorizonPage`），「已安装」页签是带删除按钮的列表行 | iOS 仍是自己的 `IosDownloadPage`，其「已安装」页签用 `InstalledVersionsPage` 卡片页 | 两侧对「已安装」页签的产品形态本就不同，本轮只收编 Android，不动 iOS 调用点 | Android 与迁移前一致；iOS 行为不变。待 iOS 下载页收编时统一为同一实现 | 待消除（阶段未迁移） | — |
+| D-010 | 下载 / 版本列表页细节 | 旧 Android 的加载态由 `uiState.isLoading` 驱动，远程拉取时「已安装」页签也会显示 spinner；删除确认弹窗为旧 Material 标题样式 | 共享页「已安装」页签不显示 spinner（本地列表即时可得）；删除确认文案逐字一致，标题样式走共享 tokens | 共享页按页签区分数据来源，已安装列表不依赖远程拉取 | 删除确认文案、行为一致；已安装页签少了远程拉取期间的无谓 spinner | 待消除（视觉细节） | — |
 
 > 新增条目必须写明"影响范围、用户可见后果、会否在后续阶段消除"，并在阶段 G 逐条复核。

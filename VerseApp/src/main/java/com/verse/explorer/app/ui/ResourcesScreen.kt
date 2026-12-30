@@ -12,7 +12,7 @@ import com.verse.explorer.app.ui.resources.ResourceCenterScreen
 fun ResourcesScreen(navController: NavHostController) {
     ResourceCenterScreen { index, _ ->
         when (index) {
-            0 -> VersionsScreen(navController)
+            0 -> VersionCatalogRoute(navController)
             1 -> ModpacksScreen(navController)
             2 -> ModsScreen(navController)
             3 -> ResourcePacksScreen(navController)

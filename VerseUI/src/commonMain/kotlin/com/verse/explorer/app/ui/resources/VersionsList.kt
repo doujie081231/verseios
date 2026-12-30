@@ -63,7 +63,9 @@ data class VersionListItemUi(
     /** Rust 版（原生引擎）条目 */
     val rust: Boolean = false,
     /** 版本详情 json 地址（下载页点击进入详情时使用） */
-    val manifestUrl: String = ""
+    val manifestUrl: String = "",
+    /** 平台原始版本类型（release / snapshot / old_alpha / old_beta / special），详情页跳转时透传 */
+    val typeKey: String = ""
 )
 
 /**

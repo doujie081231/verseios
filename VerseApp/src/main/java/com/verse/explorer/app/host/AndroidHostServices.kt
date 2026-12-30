@@ -38,6 +38,10 @@ import com.verse.explorer.core.java.JavaRuntimeManager
 import com.verse.explorer.core.version.MinecraftVersion
 import com.verse.explorer.core.version.VersionType
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import com.verse.explorer.app.ui.host.VerseGlobalLaunchSummaryUi
@@ -46,6 +50,11 @@ import com.verse.explorer.app.ui.host.VerseAccountService
 import com.verse.explorer.app.ui.host.VerseAccountUi
 import com.verse.explorer.app.ui.host.VerseAuthlibProfileUi
 import com.verse.explorer.app.ui.host.VerseAuthlibServerUi
+import com.verse.explorer.app.ui.host.VerseVersionCatalogProvider
+import com.verse.explorer.app.ui.host.VerseVersionCatalogService
+import com.verse.explorer.app.ui.host.VerseVersionCatalogUi
+import com.verse.explorer.app.ui.resources.VersionListItemUi
+import com.verse.explorer.app.ui.resources.VersionsPageKind
 import com.verse.explorer.app.ui.host.VerseRendererConfigUi
 import com.verse.explorer.app.ui.host.VerseVersionOverviewUi
 import com.verse.explorer.app.ui.host.VerseVersionSettingsProvider
@@ -71,6 +80,7 @@ internal fun installAndroidHostServices(context: Context) {
     VerseInstalledVersionProvider.service = AndroidInstalledVersionService(appContext)
     VerseVersionSettingsProvider.service = AndroidVersionSettingsService(appContext)
     VerseAccountProvider.service = AndroidAccountService(appContext)
+    VerseVersionCatalogProvider.service = AndroidVersionCatalogService(appContext)
 }
 
 /**
@@ -778,5 +788,111 @@ internal class AndroidAccountService(private val context: Context) : VerseAccoun
         selected = selected,
         uuid = uuid
     )
+}
+
+/**
+ * 「下载 / 版本列表」的 Android 实现：把 [VersionsViewModel] 的远程清单与本地版本
+ * 映射成共享页的展示模型，页签键与共享页一致（release / snapshot / special / old / installed）。
+ */
+internal class AndroidVersionCatalogService(private val context: Context) : VerseVersionCatalogService {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private val viewModel: VersionsViewModel
+        get() = VersionsViewModel.shared(context as Application)
+
+    /** 「已安装」页签的强制重算令牌（回到前台时 Horizon 就绪状态可能变化） */
+    private val installedTick = MutableStateFlow(0)
+
+    override fun sourceLabel(): String {
+        val downloadSource = SettingsRepository.getDownloadSource()
+        return com.verse.explorer.app.download.DownloadSourceManager.Source.entries
+            .find { it.id == downloadSource }?.label ?: "BMCLAPI 镜像"
+    }
+
+    override fun observe(kind: String, onState: (VerseVersionCatalogUi) -> Unit): () -> Unit {
+        val job = scope.launch { baseFlow(kind).collect { onState(it) } }
+        return { job.cancel() }
+    }
+
+    override fun refresh(kind: String, force: Boolean) {
+        if (kind == "installed") {
+            runCatching { viewModel.loadLocalVersions() }
+            installedTick.value++
+        } else {
+            viewModel.fetchRemoteVersions(forceRefresh = force)
+        }
+    }
+
+    override fun delete(id: String, onResult: (Boolean, String?) -> Unit) {
+        val removed = runCatching { viewModel.deleteVersion(id) }.getOrDefault(false)
+        if (removed) {
+            toast(context, "已删除 $id")
+            onResult(true, null)
+        } else {
+            // 目录被占用时改名失败：不能假装删掉了，否则用户重下会撞「版本已存在」
+            onResult(false, "删除失败：版本目录被占用，请关闭游戏后重试")
+        }
+    }
+
+    private fun baseFlow(kind: String): Flow<VerseVersionCatalogUi> = when (kind) {
+        "installed" -> combine(viewModel.localVersions, installedTick) { local, _ ->
+            VerseVersionCatalogUi(items = installedItems(local))
+        }
+        "snapshot" -> remoteFlow(viewModel.snapshotVersions)
+        "special" -> remoteFlow(viewModel.specialVersions)
+        "old" -> remoteFlow(viewModel.oldVersions)
+        else -> remoteFlow(viewModel.releaseVersions)
+    }
+
+    private fun remoteFlow(versions: StateFlow<List<MinecraftVersion>>): Flow<VerseVersionCatalogUi> =
+        combine(viewModel.uiState, versions) { ui, list ->
+            VerseVersionCatalogUi(
+                loading = ui.isLoading,
+                error = ui.error,
+                items = list.map { it.toItemUi(installed = false) }
+            )
+        }
+
+    /** 「已安装」页签：过滤内部 datagen 版本，Rust 版就绪时追加合成条目 */
+    private fun installedItems(local: List<MinecraftVersion>): List<VersionListItemUi> {
+        val visible = local.filterNot { it.id == HorizonDatagenVersion.VERSION_ID }
+        val versions = if (HorizonPrep.isInstalled(context)) {
+            visible + HorizonLauncher.syntheticVersion()
+        } else {
+            visible
+        }
+        return versions.map { it.toItemUi(installed = true) }
+    }
+
+    /** 版本模型 → 共享列表行（与旧 VersionsScreen 的 toListItemUi 逐字一致） */
+    private fun MinecraftVersion.toItemUi(installed: Boolean): VersionListItemUi {
+        val rust = HorizonLauncher.isHorizonVersion(id)
+        val kind = when (type) {
+            VersionType.SPECIAL -> VersionsPageKind.SPECIAL
+            VersionType.SNAPSHOT -> VersionsPageKind.SNAPSHOT
+            VersionType.OLD_ALPHA, VersionType.OLD_BETA -> VersionsPageKind.OLD
+            else -> VersionsPageKind.RELEASE
+        }
+        val badgeLabel = when (type) {
+            VersionType.SPECIAL -> "愚人节"
+            VersionType.SNAPSHOT -> "快照"
+            VersionType.OLD_ALPHA -> "Old Alpha"
+            VersionType.OLD_BETA -> "Old Beta"
+            else -> "正式版"
+        }
+        return VersionListItemUi(
+            id = id,
+            // Rust 版内部 id 是 horizon-rust-26.3，列表里显示成 26.3
+            displayName = if (rust) "26.3" else id,
+            kind = kind,
+            badgeLabel = if (rust) "Rust" else badgeLabel,
+            meta = if (rust) "已安装 · 原生引擎" else if (releaseTime.isNotEmpty()) releaseTime.take(10) else "",
+            installed = installed,
+            rust = rust,
+            manifestUrl = url,
+            typeKey = type.name.lowercase()
+        )
+    }
 }
 

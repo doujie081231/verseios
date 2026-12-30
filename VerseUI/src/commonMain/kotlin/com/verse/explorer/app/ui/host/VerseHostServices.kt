@@ -252,6 +252,36 @@ object VerseVersionSettingsProvider {
     var service: VerseVersionSettingsService? = null
 }
 
+/** 版本下载页单个页签的快照（kind：release / snapshot / special / old / installed） */
+data class VerseVersionCatalogUi(
+    val loading: Boolean = false,
+    val error: String? = null,
+    val items: List<com.verse.explorer.app.ui.resources.VersionListItemUi> = emptyList()
+)
+
+/**
+ * 「下载 / 版本列表」页的数据与操作：远程清单分页签、已安装列表、删除、刷新。
+ *
+ * 全部方法都有默认实现：平台不接入时页面只显示空列表（iOS 用自己的下载页，不受影响）。
+ */
+interface VerseVersionCatalogService {
+    /** 当前下载源展示名（如 BMCLAPI 镜像） */
+    fun sourceLabel(): String = ""
+
+    /** 订阅某个页签的数据；返回取消订阅函数 */
+    fun observe(kind: String, onState: (VerseVersionCatalogUi) -> Unit): () -> Unit = { }
+
+    /** 触发刷新：force = 跳过缓存重新拉取（远程页签才有意义） */
+    fun refresh(kind: String, force: Boolean = false) = Unit
+
+    /** 删除已安装版本 */
+    fun delete(id: String, onResult: (Boolean, String?) -> Unit) = onResult(false, null)
+}
+
+object VerseVersionCatalogProvider {
+    var service: VerseVersionCatalogService? = null
+}
+
 /** 外置登录（authlib / 皮肤站）账号下的可选角色 */
 data class VerseAuthlibProfileUi(
     val name: String = "",

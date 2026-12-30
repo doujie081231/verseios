@@ -36,10 +36,12 @@ import com.verse.explorer.app.ui.components.RoseLoader
 import com.verse.explorer.app.ui.components.UpdateDialog
 import com.verse.explorer.app.ui.host.InstalledVersionsPage
 import com.verse.explorer.app.ui.host.VerseInstalledVersionProvider
+import com.verse.explorer.app.ui.host.VerseVersionCatalogProvider
 import com.verse.explorer.app.ui.host.VerseVersionSettingsPage
 import com.verse.explorer.app.ui.host.VerseVersionSettingsProvider
 import com.verse.explorer.app.ui.host.VerseVersionSubPage
 import com.verse.explorer.app.ui.home.VersionOrderStore
+import com.verse.explorer.app.ui.resources.VerseVersionCatalogPage
 import com.verse.explorer.app.ui.theme.VerseColors
 import com.verse.explorer.app.viewmodel.VersionsViewModel
 import com.verse.explorer.core.config.GameConfig
@@ -181,7 +183,7 @@ fun MainScreen(
         ) {
             composable(Screen.Home.route) { HomeScreen(navController, onLaunchGame) }
             composable(Screen.Resources.route) { ResourcesScreen(navController) }
-            composable(Screen.Versions.route) { VersionsScreen(navController) }
+            composable(Screen.Versions.route) { VersionCatalogRoute(navController) }
             composable(Screen.Mods.route) { ModsScreen(navController) }
             composable(Screen.Modpacks.route) { ModpacksScreen(navController) }
             composable(Screen.ResourcePacks.route) { ResourcePacksScreen(navController) }
@@ -270,6 +272,40 @@ internal fun navigateToTab(navController: NavHostController, route: String) {
         popUpTo(0) { inclusive = true }
         launchSingleTop = true
     }
+}
+
+/**
+ * 「下载 / 版本列表」路由：渲染共享页 [VerseVersionCatalogPage]，数据来自
+ * [VerseVersionCatalogProvider]（Android 实现见 host/AndroidHostServices.kt）。
+ *
+ * 版本行点击的三种去向与旧页一致：Rust 版条目回版本详情、已安装页签进版本设置、
+ * 其余进版本详情页（type/url 一并透传）。
+ */
+@Composable
+internal fun VersionCatalogRoute(navController: NavHostController) {
+    val service = VerseVersionCatalogProvider.service
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    // Rust 版准备流程在别的 Activity 跑完，回到前台重算「已安装」列表
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) service?.refresh("installed")
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    VerseVersionCatalogPage(
+        onOpenDetail = { item ->
+            navController.navigate(
+                "version_detail/${item.id}" +
+                    "?type=${item.typeKey}" +
+                    "&url=${java.net.URLEncoder.encode(item.manifestUrl, "UTF-8")}"
+            )
+        },
+        onOpenSettings = { id -> navController.navigate("version_settings/$id") },
+        onOpenRust = { navController.navigate(Screen.Resources.route) }
+    )
 }
 
 /**
