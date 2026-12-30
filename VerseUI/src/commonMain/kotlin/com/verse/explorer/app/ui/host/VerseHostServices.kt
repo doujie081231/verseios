@@ -282,6 +282,282 @@ object VerseVersionCatalogProvider {
     var service: VerseVersionCatalogService? = null
 }
 
+/** 实例目录（材质包 / 光影包 / 模组）中的一行 */
+data class VerseInstanceFileUi(
+    val name: String = "",
+    /** 已格式化的大小文案（由平台侧格式化，保证两端一致） */
+    val sizeText: String = "",
+    /** 附加信息：模组的 modid/版本、存档的最后游玩时间等 */
+    val metaText: String = "",
+    /** 是否启用（仅模组有意义） */
+    val enabled: Boolean = true
+)
+
+/** 实例目录快照 */
+data class VerseInstanceFilesUi(
+    val loading: Boolean = false,
+    val error: String? = null,
+    val files: List<VerseInstanceFileUi> = emptyList()
+)
+
+/**
+ * 实例文件浏览器：材质包 / 光影包（以及后续的模组）共用的目录读写能力。
+ * 平台不接入时列表为空，页面显示空态。
+ */
+interface VerseInstanceFilesService {
+    /** 订阅目录内容；返回取消订阅函数 */
+    fun observe(
+        versionId: String,
+        folder: String,
+        onState: (VerseInstanceFilesUi) -> Unit
+    ): () -> Unit = { }
+
+    /** 触发重新扫描（外部写入文件后调用） */
+    fun refresh(versionId: String, folder: String) = Unit
+
+    /** 导入（壳负责弹系统选择器）；folder 决定是否按 zip 解包 */
+    fun importFiles(versionId: String, folder: String, onResult: (Boolean, String?) -> Unit) =
+        onResult(false, null)
+
+    fun deleteFile(versionId: String, folder: String, name: String, onResult: (Boolean, String?) -> Unit) =
+        onResult(false, null)
+
+    /** 启用 / 停用（模组改名 .jar ↔ .jar.disabled） */
+    fun toggleFile(
+        versionId: String,
+        folder: String,
+        name: String,
+        enabled: Boolean,
+        onResult: (Boolean, String?) -> Unit
+    ) = onResult(false, null)
+
+    /** 在平台的文件浏览器里打开该目录 */
+    fun openFolder(versionId: String, folder: String) = Unit
+
+    /** 该目录是否支持启停（模组） */
+    fun supportsToggle(folder: String): Boolean = false
+
+    /** 导入按钮文案；空串 = 用页面默认文案 */
+    fun importLabel(folder: String): String = ""
+}
+
+object VerseInstanceFilesProvider {
+    var service: VerseInstanceFilesService? = null
+}
+
+/** 存档行 */
+data class VerseWorldUi(
+    val id: String = "",
+    val name: String = "",
+    val sizeText: String = "",
+    val lastPlayedText: String = "",
+    val iconPath: String? = null
+)
+
+/** 存档备份行 */
+data class VerseWorldBackupUi(
+    val id: String = "",
+    val worldName: String = "",
+    val timeText: String = "",
+    val sizeText: String = ""
+)
+
+/** 存档页快照：存档列表 + 备份列表；busy 用于导入/导出/恢复这类耗时操作的进度条 */
+data class VerseWorldsUi(
+    val loading: Boolean = false,
+    val busy: Boolean = false,
+    val worlds: List<VerseWorldUi> = emptyList(),
+    val backups: List<VerseWorldBackupUi> = emptyList()
+)
+
+/** 存档页：列表 / 导入 / 导出 / 备份 / 恢复 / 重命名 / 删除 */
+interface VerseWorldsService {
+    fun observe(versionId: String, onState: (VerseWorldsUi) -> Unit): () -> Unit = { }
+
+    fun refresh(versionId: String) = Unit
+
+    fun importWorld(versionId: String, onResult: (Boolean, String?) -> Unit) = onResult(false, null)
+
+    fun exportWorld(versionId: String, worldId: String, onResult: (Boolean, String?) -> Unit) =
+        onResult(false, null)
+
+    fun backupWorld(versionId: String, worldId: String, onResult: (Boolean, String?) -> Unit) =
+        onResult(false, null)
+
+    fun restoreBackup(versionId: String, backupId: String, onResult: (Boolean, String?) -> Unit) =
+        onResult(false, null)
+
+    fun renameWorld(
+        versionId: String,
+        worldId: String,
+        newName: String,
+        onResult: (Boolean, String?) -> Unit
+    ) = onResult(false, null)
+
+    fun deleteWorld(versionId: String, worldId: String, onResult: (Boolean, String?) -> Unit) =
+        onResult(false, null)
+
+    fun deleteBackup(versionId: String, backupId: String, onResult: (Boolean, String?) -> Unit) =
+        onResult(false, null)
+}
+
+object VerseWorldsProvider {
+    var service: VerseWorldsService? = null
+}
+
+/** 模组列表行（显示文案由平台解析后填入） */
+data class VerseModItemUi(
+    val fileName: String = "",
+    val displayName: String = "",
+    /** 加载器标签：Fabric / Forge / Quilt … */
+    val loaderHint: String = "",
+    val version: String = "",
+    val authors: String = "",
+    val description: String = "",
+    val enabled: Boolean = true,
+    /** 模组包内图标路径（供平台图标插槽使用） */
+    val logoPath: String? = null
+)
+
+data class VerseModsUi(
+    val loading: Boolean = false,
+    val error: String? = null,
+    val mods: List<VerseModItemUi> = emptyList()
+)
+
+/** 模组详情：标题 + 副标题（加载器）+ 键值行 + 可回滚的旧版本文件 */
+data class VerseModDetailUi(
+    val title: String = "",
+    val subtitle: String = "",
+    val rows: List<Pair<String, String>> = emptyList(),
+    val oldFiles: List<String> = emptyList()
+)
+
+data class VerseModConflictUi(
+    val kind: String = "",
+    val detail: String = "",
+    val files: List<String> = emptyList()
+)
+
+data class VerseModConflictResultUi(
+    val hasConflict: Boolean = false,
+    val modCount: Int = 0,
+    val conflicts: List<VerseModConflictUi> = emptyList()
+)
+
+data class VerseModUpdateUi(
+    val name: String = "",
+    val currentVersion: String = "",
+    val newVersion: String = ""
+)
+
+data class VerseModUpdateResultUi(
+    val updates: List<VerseModUpdateUi> = emptyList(),
+    val unknownCount: Int = 0
+)
+
+/**
+ * 模组页：列表（含搜索）/ 启停 / 导入 / 删除 / 详情与回滚 / 冲突检查 / 更新检查与批量更新。
+ * 平台不接入时页面为空态（iOS 目前不展示该子页）。
+ */
+interface VerseModsService {
+    /** 订阅模组列表；query 非空时由平台按文件名/模组名过滤 */
+    fun observe(versionId: String, query: String, onState: (VerseModsUi) -> Unit): () -> Unit = { }
+
+    fun refresh(versionId: String) = Unit
+
+    fun importMods(versionId: String, onResult: (Boolean, String?) -> Unit) = onResult(false, null)
+
+    fun setEnabled(
+        versionId: String,
+        fileName: String,
+        enabled: Boolean,
+        onResult: (Boolean, String?) -> Unit
+    ) = onResult(false, null)
+
+    fun deleteMod(versionId: String, fileName: String, onResult: (Boolean, String?) -> Unit) =
+        onResult(false, null)
+
+    /** 模组详情；null = 该文件解析不出元数据 */
+    fun detail(versionId: String, fileName: String): VerseModDetailUi? = null
+
+    /** 回滚到旧版本文件 */
+    fun rollback(
+        versionId: String,
+        fileName: String,
+        oldFile: String,
+        onResult: (Boolean, String?) -> Unit
+    ) = onResult(false, null)
+
+    fun checkConflicts(versionId: String, onResult: (VerseModConflictResultUi) -> Unit) =
+        onResult(VerseModConflictResultUi())
+
+    /** 检查更新；失败时第二个参数是错误文案 */
+    fun checkUpdates(versionId: String, onResult: (VerseModUpdateResultUi?, String?) -> Unit) =
+        onResult(null, "当前平台不支持检查更新")
+
+    /** 批量更新；onProgress 回传（已完成, 总数） */
+    fun applyUpdates(
+        versionId: String,
+        names: List<String>,
+        onProgress: (Int, Int) -> Unit,
+        onResult: (Boolean, String?) -> Unit
+    ) = onResult(false, null)
+}
+
+object VerseModsProvider {
+    var service: VerseModsService? = null
+}
+
+/** 加载器选项（id -> 展示名） */
+data class VerseLoaderOptionUi(val id: String = "", val label: String = "")
+
+/** 当前版本信息（加载器安装页顶部） */
+data class VerseLoaderCurrentUi(
+    val versionId: String = "",
+    val baseVersionId: String = "",
+    val installedLoaderLabel: String = ""
+)
+
+/** 某加载器对当前基础版本的可用版本 */
+data class VerseLoaderVersionsUi(
+    val loading: Boolean = false,
+    val error: String? = null,
+    val versions: List<VerseLoaderOptionUi> = emptyList(),
+    val selected: String = ""
+)
+
+/** 加载器安装页 */
+interface VerseLoaderInstallService {
+    fun current(versionId: String): VerseLoaderCurrentUi = VerseLoaderCurrentUi(versionId = versionId)
+
+    /** 可选加载器（Forge / NeoForge / Fabric / Quilt / OptiFine） */
+    fun loaders(): List<VerseLoaderOptionUi> = emptyList()
+
+    /** 目标版本 id（「安装为新版本 X」里的 X） */
+    fun targetVersionId(versionId: String, loaderId: String, loaderVersion: String): String = ""
+
+    /** 订阅某加载器的可用版本；返回取消订阅函数 */
+    fun observeVersions(
+        versionId: String,
+        loaderId: String,
+        onState: (VerseLoaderVersionsUi) -> Unit
+    ): () -> Unit = { }
+
+    /** 安装：onStage 回传（阶段文案, 0..1 进度） */
+    fun install(
+        versionId: String,
+        loaderId: String,
+        loaderVersion: String,
+        onStage: (String, Float) -> Unit,
+        onResult: (Boolean, String?) -> Unit
+    ) = onResult(false, null)
+}
+
+object VerseLoaderInstallProvider {
+    var service: VerseLoaderInstallService? = null
+}
+
 /** 外置登录（authlib / 皮肤站）账号下的可选角色 */
 data class VerseAuthlibProfileUi(
     val name: String = "",

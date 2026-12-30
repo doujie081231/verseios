@@ -2,6 +2,7 @@ package com.verse.explorer.app.host
 
 import android.app.Application
 import android.content.Context
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import com.verse.explorer.app.MainActivity
@@ -50,7 +51,43 @@ import com.verse.explorer.app.ui.host.VerseAccountService
 import com.verse.explorer.app.ui.host.VerseAccountUi
 import com.verse.explorer.app.ui.host.VerseAuthlibProfileUi
 import com.verse.explorer.app.ui.host.VerseAuthlibServerUi
+import com.verse.explorer.app.ui.host.VerseInstanceFileUi
+import com.verse.explorer.app.ui.host.VerseInstanceFilesProvider
+import com.verse.explorer.app.ui.host.VerseInstanceFilesService
+import com.verse.explorer.app.ui.host.VerseInstanceFilesUi
+import com.verse.explorer.app.ui.host.VerseLoaderCurrentUi
+import com.verse.explorer.app.ui.host.VerseLoaderInstallProvider
+import com.verse.explorer.app.ui.host.VerseLoaderInstallService
+import com.verse.explorer.app.ui.host.VerseLoaderOptionUi
+import com.verse.explorer.app.ui.host.VerseLoaderVersionsUi
+import com.verse.explorer.app.ui.host.VerseModConflictResultUi
+import com.verse.explorer.app.ui.host.VerseModConflictUi
+import com.verse.explorer.app.ui.host.VerseModDetailUi
+import com.verse.explorer.app.ui.host.VerseModItemUi
+import com.verse.explorer.app.ui.host.VerseModUpdateResultUi
+import com.verse.explorer.app.ui.host.VerseModUpdateUi
+import com.verse.explorer.app.ui.host.VerseModsProvider
+import com.verse.explorer.app.ui.host.VerseModsService
+import com.verse.explorer.app.ui.host.VerseModsUi
 import com.verse.explorer.app.ui.host.VerseVersionCatalogProvider
+import com.verse.explorer.app.ui.host.VerseWorldBackupUi
+import com.verse.explorer.app.ui.host.VerseWorldUi
+import com.verse.explorer.app.ui.host.VerseWorldsProvider
+import com.verse.explorer.app.ui.host.VerseWorldsService
+import com.verse.explorer.app.ui.host.VerseWorldsUi
+import com.verse.explorer.app.ui.loaderLabel
+import com.verse.explorer.app.ui.VerseRunGameRepository
+import com.verse.explorer.app.game.LoaderTypeResolver
+import com.verse.explorer.core.install.loader.FclLoaderInstaller
+import com.verse.explorer.core.mod.ModConflictScanner
+import com.verse.explorer.core.mod.ModLoaderManager
+import com.verse.explorer.core.mod.ModLoaderType
+import com.verse.explorer.core.mod.ModUpdateChecker
+import com.verse.explorer.core.world.WorldManager
+import com.tungsten.fclcore.mod.ModManager
+import com.tungsten.fclcore.mod.ModLoaderType as FclModLoaderType
+import com.verse.explorer.app.ui.queryDisplayName
+import com.verse.explorer.app.ui.unzipInto
 import com.verse.explorer.app.ui.host.VerseVersionCatalogService
 import com.verse.explorer.app.ui.host.VerseVersionCatalogUi
 import com.verse.explorer.app.ui.resources.VersionListItemUi
@@ -66,7 +103,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * Android 壳的宿主服务注入。
@@ -81,6 +122,10 @@ internal fun installAndroidHostServices(context: Context) {
     VerseVersionSettingsProvider.service = AndroidVersionSettingsService(appContext)
     VerseAccountProvider.service = AndroidAccountService(appContext)
     VerseVersionCatalogProvider.service = AndroidVersionCatalogService(appContext)
+    VerseInstanceFilesProvider.service = AndroidInstanceFilesService(appContext)
+    VerseWorldsProvider.service = AndroidWorldsService(appContext)
+    VerseModsProvider.service = AndroidModsService(appContext)
+    VerseLoaderInstallProvider.service = AndroidLoaderInstallService(appContext)
 }
 
 /**
@@ -106,6 +151,15 @@ internal object AndroidHostPickerBridge {
 
     /** 打开皮肤库（Android 的 SkinLibraryScreen） */
     var onOpenSkinLibrary: (() -> Unit)? = null
+
+    /** 实例目录导入：壳弹系统选择器，把选中的 Uri 交回（null = 取消） */
+    var onPickInstanceFile: ((String, String, (Uri?) -> Unit) -> Unit)? = null
+
+    /** 存档导入：壳弹系统选择器 */
+    var onPickWorldFile: ((String, (Uri?) -> Unit) -> Unit)? = null
+
+    /** 存档导出：壳弹保存对话框，回传目标 Uri */
+    var onCreateWorldExport: ((String, String, (Uri?) -> Unit) -> Unit)? = null
 }
 
 /**
@@ -894,5 +948,762 @@ internal class AndroidVersionCatalogService(private val context: Context) : Vers
             typeKey = type.name.lowercase()
         )
     }
+}
+
+/** 字节数 → 人类可读体积（与旧存档页/资源页同一实现） */
+private fun formatBytes(bytes: Long): String = when {
+    bytes < 1024 -> "$bytes B"
+    bytes < 1024 * 1024 -> String.format(Locale.US, "%.1f KB", bytes / 1024.0)
+    bytes < 1024L * 1024 * 1024 -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024))
+    else -> String.format(Locale.US, "%.2f GB", bytes / (1024.0 * 1024 * 1024))
+}
+
+/** 毫秒时间戳 → yyyy-MM-dd HH:mm（与旧存档页一致） */
+private fun formatDateTime(timestamp: Long): String =
+    SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(timestamp))
+
+/** 版本（或游戏根）目录下某类资源目录的绝对路径 */
+private fun instanceDirOf(context: Context, versionId: String, folder: String): File {
+    val gameDir = GameConfig.getGameDir(context)
+    val isolated = runCatching {
+        VersionSettingsRepository(context).getVersionSettings(versionId).isolateGameDir
+    }.getOrDefault(true)
+    val base = if (isolated) File(GameConfig.getVersionsDir(gameDir), versionId) else gameDir
+    return File(base, folder).apply { mkdirs() }
+}
+
+/**
+ * 实例资源目录（材质包 / 光影包 / 模组）的 Android 实现：
+ * 直接读写版本目录下的对应文件夹，导入走壳的系统选择器。
+ */
+internal class AndroidInstanceFilesService(private val context: Context) : VerseInstanceFilesService {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val ticks = mutableMapOf<String, MutableStateFlow<Int>>()
+
+    private fun tickOf(key: String): MutableStateFlow<Int> = ticks.getOrPut(key) { MutableStateFlow(0) }
+
+    override fun observe(
+        versionId: String,
+        folder: String,
+        onState: (VerseInstanceFilesUi) -> Unit
+    ): () -> Unit {
+        val tick = tickOf("$versionId/$folder")
+        val job = scope.launch {
+            tick.collect {
+                val snapshot = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val dir = instanceDirOf(context, versionId, folder)
+                        val files = dir.listFiles()
+                            ?.filter { it.isFile }
+                            ?.sortedBy { it.name.lowercase() }
+                            ?.map { file ->
+                                VerseInstanceFileUi(
+                                    name = file.name,
+                                    sizeText = formatBytes(file.length()),
+                                    enabled = !file.name.endsWith(".disabled")
+                                )
+                            }
+                            ?: emptyList()
+                        VerseInstanceFilesUi(files = files)
+                    }.getOrElse {
+                        VerseInstanceFilesUi(error = it.message ?: "读取目录失败")
+                    }
+                }
+                onState(snapshot)
+            }
+        }
+        return { job.cancel() }
+    }
+
+    override fun refresh(versionId: String, folder: String) {
+        tickOf("$versionId/$folder").value++
+    }
+
+    override fun importFiles(versionId: String, folder: String, onResult: (Boolean, String?) -> Unit) {
+        val pick = AndroidHostPickerBridge.onPickInstanceFile
+        if (pick == null) {
+            onResult(false, "当前页面不支持导入")
+            return
+        }
+        pick(versionId, folder) { uri ->
+            if (uri == null) return@pick
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val name = queryDisplayName(context, uri)
+                        val dir = instanceDirOf(context, versionId, folder)
+                        // 材质包 / 光影包允许直接拖入 zip，这里按扩展名解包到同名目录
+                        if (name.endsWith(".zip", ignoreCase = true)) {
+                            val target = File(dir, name.dropLast(4))
+                            context.contentResolver.openInputStream(uri)?.use { unzipInto(it, target) }
+                                ?: error("无法读取所选文件")
+                        } else {
+                            File(dir, name).outputStream().use { out ->
+                                context.contentResolver.openInputStream(uri)?.use { it.copyTo(out) }
+                                    ?: error("无法读取所选文件")
+                            }
+                        }
+                        name
+                    }
+                }
+                refresh(versionId, folder)
+                result.onSuccess { onResult(true, "已导入 $it") }
+                    .onFailure { onResult(false, "导入失败：${it.message ?: "未知错误"}") }
+            }
+        }
+    }
+
+    override fun deleteFile(
+        versionId: String,
+        folder: String,
+        name: String,
+        onResult: (Boolean, String?) -> Unit
+    ) {
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching { File(instanceDirOf(context, versionId, folder), name).deleteRecursively() }
+                    .getOrDefault(false)
+            }
+            refresh(versionId, folder)
+            onResult(ok, if (ok) "已删除 $name" else "删除失败：${name}")
+        }
+    }
+
+    override fun toggleFile(
+        versionId: String,
+        folder: String,
+        name: String,
+        enabled: Boolean,
+        onResult: (Boolean, String?) -> Unit
+    ) {
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    val dir = instanceDirOf(context, versionId, folder)
+                    val target = if (enabled) name.removeSuffix(".disabled") else "$name.disabled"
+                    File(dir, name).renameTo(File(dir, target))
+                }.getOrDefault(false)
+            }
+            refresh(versionId, folder)
+            onResult(ok, if (ok) null else "操作失败")
+        }
+    }
+
+    override fun openFolder(versionId: String, folder: String) {
+        AndroidHostPickerBridge.onOpenVersionFolder?.invoke(instanceDirOf(context, versionId, folder))
+    }
+
+    override fun supportsToggle(folder: String): Boolean = folder == "mods"
+}
+
+/**
+ * 存档页的 Android 实现：直接复用 [WorldManager]，体积/时间文案在这里格式化，
+ * 导入导出走壳的系统选择器。
+ */
+internal class AndroidWorldsService(private val context: Context) : VerseWorldsService {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val tick = MutableStateFlow(0)
+    private val busyTick = MutableStateFlow(false)
+
+    private fun manager(versionId: String): WorldManager {
+        val gameDir = GameConfig.getGameDir(context)
+        val isolated = runCatching {
+            VersionSettingsRepository(context).getVersionSettings(versionId).isolateGameDir
+        }.getOrDefault(true)
+        val base = if (isolated) File(GameConfig.getVersionsDir(gameDir), versionId) else gameDir
+        // 备份放在版本（或游戏根）目录下的独立文件夹，不污染 saves
+        return WorldManager(File(base, "saves"), File(base, "verse-world-backups"))
+    }
+
+    override fun observe(versionId: String, onState: (VerseWorldsUi) -> Unit): () -> Unit {
+        val job = scope.launch {
+            combine(tick, busyTick) { _, busy -> busy }.collect { busy ->
+                val snapshot = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val manager = manager(versionId)
+                        VerseWorldsUi(
+                            loading = false,
+                            busy = busy,
+                            worlds = manager.getWorlds().map { world ->
+                                VerseWorldUi(
+                                    id = world.folderName,
+                                    name = world.name,
+                                    sizeText = formatBytes(world.size),
+                                    lastPlayedText = formatDateTime(world.lastPlayed),
+                                    iconPath = world.iconPath
+                                )
+                            },
+                            backups = manager.getBackups().map { backup ->
+                                VerseWorldBackupUi(
+                                    id = backup.id,
+                                    worldName = backup.worldName,
+                                    timeText = formatDateTime(backup.timestamp),
+                                    sizeText = formatBytes(backup.size)
+                                )
+                            }
+                        )
+                    }.getOrElse { VerseWorldsUi(loading = false, busy = busy) }
+                }
+                onState(snapshot)
+            }
+        }
+        return { job.cancel() }
+    }
+
+    override fun refresh(versionId: String) {
+        tick.value++
+    }
+
+    override fun importWorld(versionId: String, onResult: (Boolean, String?) -> Unit) {
+        val pick = AndroidHostPickerBridge.onPickWorldFile
+        if (pick == null) {
+            onResult(false, "当前页面不支持导入")
+            return
+        }
+        pick(versionId) { uri ->
+            if (uri == null) return@pick
+            scope.launch {
+                busyTick.value = true
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val temp = File(context.cacheDir, "world-import-${System.currentTimeMillis()}.zip")
+                        context.contentResolver.openInputStream(uri)?.use { input ->
+                            temp.outputStream().use { output -> input.copyTo(output) }
+                        } ?: error("无法读取所选文件")
+                        val importedName = manager(versionId).importWorld(temp)
+                        temp.delete()
+                        importedName
+                    }
+                }
+                busyTick.value = false
+                tick.value++
+                result.onSuccess { name ->
+                    if (name != null) onResult(true, "已导入存档：$name")
+                    else onResult(false, "导入失败：文件不是有效的存档压缩包")
+                }.onFailure { onResult(false, "导入失败：${it.message ?: "未知错误"}") }
+            }
+        }
+    }
+
+    override fun exportWorld(versionId: String, worldId: String, onResult: (Boolean, String?) -> Unit) {
+        val create = AndroidHostPickerBridge.onCreateWorldExport
+        if (create == null) {
+            onResult(false, "当前页面不支持导出")
+            return
+        }
+        val worldName = runCatching {
+            manager(versionId).getWorlds().firstOrNull { it.folderName == worldId }?.name
+        }.getOrNull() ?: return
+        create(versionId, worldName) { uri ->
+            if (uri == null) return@create
+            scope.launch {
+                busyTick.value = true
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val temp = File(context.cacheDir, "$worldName-export.zip")
+                        val zipped = manager(versionId).exportWorld(worldName, temp)
+                        if (zipped) {
+                            context.contentResolver.openOutputStream(uri)?.use { output ->
+                                temp.inputStream().use { input -> input.copyTo(output) }
+                            }
+                            temp.delete()
+                            true
+                        } else {
+                            temp.delete()
+                            false
+                        }
+                    }.getOrDefault(false)
+                }
+                busyTick.value = false
+                tick.value++
+                onResult(ok, if (ok) "已导出：$worldName" else "导出失败")
+            }
+        }
+    }
+
+    override fun backupWorld(versionId: String, worldId: String, onResult: (Boolean, String?) -> Unit) {
+        val worldName = runCatching {
+            manager(versionId).getWorlds().firstOrNull { it.folderName == worldId }?.name
+        }.getOrNull() ?: return onResult(false, "存档不存在")
+        runBusy({
+            val ok = manager(versionId).createBackup(worldName) != null
+            ok to (if (ok) "已备份：$worldName" else "备份失败")
+        }, onResult)
+    }
+
+    override fun restoreBackup(versionId: String, backupId: String, onResult: (Boolean, String?) -> Unit) {
+        val timeText = runCatching {
+            manager(versionId).getBackups().firstOrNull { it.id == backupId }?.let {
+                formatDateTime(it.timestamp)
+            }
+        }.getOrNull()
+        runBusy({
+            val ok = manager(versionId).restoreBackup(backupId)
+            ok to (if (ok) "已恢复到 ${timeText.orEmpty()}" else "恢复失败")
+        }, onResult)
+    }
+
+    override fun renameWorld(
+        versionId: String,
+        worldId: String,
+        newName: String,
+        onResult: (Boolean, String?) -> Unit
+    ) {
+        val oldName = runCatching {
+            manager(versionId).getWorlds().firstOrNull { it.folderName == worldId }?.name
+        }.getOrNull() ?: return onResult(false, "存档不存在")
+        runBusy({
+            val ok = manager(versionId).renameWorld(oldName, newName)
+            ok to (if (ok) "已重命名为 $newName" else "重命名失败：名字已存在或不可用")
+        }, onResult)
+    }
+
+    override fun deleteWorld(versionId: String, worldId: String, onResult: (Boolean, String?) -> Unit) {
+        val worldName = runCatching {
+            manager(versionId).getWorlds().firstOrNull { it.folderName == worldId }?.name
+        }.getOrNull() ?: return onResult(false, "存档不存在")
+        runBusy({
+            val ok = manager(versionId).deleteWorld(worldName)
+            ok to (if (ok) "已删除 $worldName" else "删除失败")
+        }, onResult)
+    }
+
+    override fun deleteBackup(versionId: String, backupId: String, onResult: (Boolean, String?) -> Unit) {
+        runBusy({
+            val ok = manager(versionId).deleteBackup(backupId)
+            ok to (if (ok) "已删除备份" else "删除失败")
+        }, onResult)
+    }
+
+    private fun runBusy(
+        block: suspend () -> Pair<Boolean, String?>,
+        onResult: (Boolean, String?) -> Unit
+    ) {
+        scope.launch {
+            busyTick.value = true
+            val outcome = withContext(Dispatchers.IO) { runCatching { block() }.getOrElse { false to (it.message ?: "操作失败") } }
+            busyTick.value = false
+            tick.value++
+            onResult(outcome.first, outcome.second)
+        }
+    }
+}
+
+/**
+ * 模组页的 Android 实现：包住 [ModManager]（列表/启停/删除/回滚/导入）、
+ * [ModConflictScanner]（冲突）与 [ModUpdateChecker]（更新检查与批量下载替换）。
+ */
+internal class AndroidModsService(private val context: Context) : VerseModsService {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val tick = MutableStateFlow(0)
+    private var lastUpdates: List<ModUpdateChecker.ModUpdate> = emptyList()
+
+    private fun runDirOf(versionId: String): File {
+        val gameDir = GameConfig.getGameDir(context)
+        val settings = VersionSettingsRepository(context).getVersionSettings(versionId)
+        val isolated = settings.usesGlobal || settings.isolateGameDir
+        return if (isolated) File(File(gameDir, "versions"), versionId) else gameDir
+    }
+
+    private fun manager(versionId: String): ModManager {
+        val gameDir = GameConfig.getGameDir(context)
+        return ModManager(VerseRunGameRepository(gameDir, runDirOf(versionId)), versionId)
+    }
+
+    private fun modsDir(versionId: String) = File(runDirOf(versionId), "mods")
+
+    override fun observe(versionId: String, query: String, onState: (VerseModsUi) -> Unit): () -> Unit {
+        val job = scope.launch {
+            tick.collect {
+                val snapshot = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val manager = manager(versionId)
+                        manager.repository.refreshVersions()
+                        manager.refreshMods()
+                        val keyword = query.trim()
+                        val list = manager.mods
+                            .filter { mod ->
+                                keyword.isEmpty() ||
+                                    (mod.name ?: "").contains(keyword, ignoreCase = true) ||
+                                    (mod.fileName?.toString() ?: "").contains(keyword, ignoreCase = true)
+                            }
+                            .map { mod ->
+                                VerseModItemUi(
+                                    fileName = mod.fileName?.toString().orEmpty(),
+                                    displayName = com.verse.explorer.app.data.ModTranslationMapper.translateFileName(
+                                        mod.fileName?.toString().orEmpty()
+                                    ) ?: (mod.name ?: mod.fileName)?.ifBlank { null } ?: "未知模组",
+                                    loaderHint = loaderLabelOf(mod.modLoaderType),
+                                    version = mod.version ?: "",
+                                    authors = mod.authors ?: "",
+                                    description = mod.description?.toString() ?: "",
+                                    enabled = mod.isActive,
+                                    logoPath = mod.logoPath
+                                )
+                            }
+                        VerseModsUi(loading = false, mods = list)
+                    }.getOrElse { VerseModsUi(loading = false, error = it.message ?: "模组列表加载失败") }
+                }
+                onState(snapshot)
+            }
+        }
+        return { job.cancel() }
+    }
+
+    override fun refresh(versionId: String) {
+        tick.value++
+    }
+
+    override fun importMods(versionId: String, onResult: (Boolean, String?) -> Unit) {
+        val pick = AndroidHostPickerBridge.onPickInstanceFile
+        if (pick == null) {
+            onResult(false, "当前页面不支持导入")
+            return
+        }
+        pick(versionId, "mods") { uri ->
+            if (uri == null) return@pick
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val name = queryDisplayName(context, uri)
+                        if (!name.endsWith(".jar", true) && !name.endsWith(".zip", true) &&
+                            !name.endsWith(".litemod", true)
+                        ) {
+                            error("仅支持 .jar / .zip / .litemod 模组文件")
+                        }
+                        val dir = modsDir(versionId).apply { mkdirs() }
+                        File(dir, name).outputStream().use { out ->
+                            context.contentResolver.openInputStream(uri)?.use { it.copyTo(out) }
+                                ?: error("无法读取所选文件")
+                        }
+                        name
+                    }
+                }
+                tick.value++
+                result.onSuccess { onResult(true, "已导入 $it") }
+                    .onFailure { onResult(false, "导入失败：${it.message ?: "未知错误"}") }
+            }
+        }
+    }
+
+    override fun setEnabled(
+        versionId: String,
+        fileName: String,
+        enabled: Boolean,
+        onResult: (Boolean, String?) -> Unit
+    ) {
+        scope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                runCatching {
+                    val manager = manager(versionId)
+                    manager.repository.refreshVersions()
+                    manager.refreshMods()
+                    val target = manager.mods.firstOrNull { it.fileName?.toString() == fileName }
+                        ?: error("模组不存在")
+                    target.setActive(enabled)
+                }
+            }
+            tick.value++
+            outcome.onSuccess { onResult(true, null) }
+                .onFailure { onResult(false, "操作失败：${it.message ?: "未知错误"}") }
+        }
+    }
+
+    override fun deleteMod(versionId: String, fileName: String, onResult: (Boolean, String?) -> Unit) {
+        scope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                runCatching {
+                    val manager = manager(versionId)
+                    manager.repository.refreshVersions()
+                    manager.refreshMods()
+                    val target = manager.mods.firstOrNull { it.fileName?.toString() == fileName }
+                        ?: error("模组不存在")
+                    manager.removeMods(target)
+                }
+            }
+            tick.value++
+            outcome.onSuccess { onResult(true, "已删除") }
+                .onFailure { onResult(false, "删除失败：${it.message ?: "未知错误"}") }
+        }
+    }
+
+    override fun detail(versionId: String, fileName: String): VerseModDetailUi? {
+        val mod = runCatching {
+            val manager = manager(versionId)
+            manager.repository.refreshVersions()
+            manager.refreshMods()
+            manager.mods.firstOrNull { it.fileName?.toString() == fileName }
+        }.getOrNull() ?: return null
+        val rows = buildList {
+            add("Mod ID" to (mod.id ?: ""))
+            (mod.version ?: "").takeIf { it.isNotBlank() }?.let { add("版本" to it) }
+            (mod.gameVersion ?: "").takeIf { it.isNotBlank() }?.let { add("游戏版本" to it) }
+            (mod.authors ?: "").takeIf { it.isNotBlank() }?.let { add("作者" to it) }
+            (mod.description?.toString() ?: "").takeIf { it.isNotBlank() }?.let { add("简介" to it) }
+            add("文件" to (mod.file.fileName?.toString() ?: fileName))
+            add("状态" to if (mod.isActive) "已启用" else "已禁用")
+        }
+        return VerseModDetailUi(
+            title = (mod.name ?: mod.fileName)?.ifBlank { null } ?: "未知模组",
+            subtitle = loaderLabelOf(mod.modLoaderType),
+            rows = rows,
+            oldFiles = mod.mod.oldFiles.mapNotNull { it.file?.fileName?.toString() }
+        )
+    }
+
+    override fun rollback(
+        versionId: String,
+        fileName: String,
+        oldFile: String,
+        onResult: (Boolean, String?) -> Unit
+    ) {
+        scope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                runCatching {
+                    val manager = manager(versionId)
+                    manager.repository.refreshVersions()
+                    manager.refreshMods()
+                    val target = manager.mods.firstOrNull { it.fileName?.toString() == fileName }
+                        ?: error("模组不存在")
+                    val old = target.mod.oldFiles.firstOrNull { it.file?.fileName?.toString() == oldFile }
+                        ?: error("旧版本已不存在")
+                    manager.rollback(target, old)
+                }
+            }
+            tick.value++
+            outcome.onSuccess { onResult(true, "已回滚") }
+                .onFailure { onResult(false, "回滚失败：${it.message ?: "未知错误"}") }
+        }
+    }
+
+    override fun checkConflicts(versionId: String, onResult: (VerseModConflictResultUi) -> Unit) {
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { ModConflictScanner.scan(modsDir(versionId)) }.getOrNull()
+            }
+            onResult(
+                VerseModConflictResultUi(
+                    hasConflict = result?.hasConflict == true,
+                    modCount = result?.mods?.size ?: 0,
+                    conflicts = result?.conflicts?.map {
+                        VerseModConflictUi(it.kind.displayName, it.detail, it.files)
+                    } ?: emptyList()
+                )
+            )
+        }
+    }
+
+    override fun checkUpdates(versionId: String, onResult: (VerseModUpdateResultUi?, String?) -> Unit) {
+        scope.launch {
+            val gameDir = GameConfig.getGameDir(context)
+            val jsonFile = File(File(GameConfig.getVersionsDir(gameDir), versionId), "$versionId.json")
+            val json = runCatching {
+                com.google.gson.JsonParser.parseString(jsonFile.readText()).asJsonObject
+            }.getOrNull()
+            val info = LoaderTypeResolver.resolve(json, versionId)
+            val scanned = withContext(Dispatchers.IO) {
+                runCatching { ModConflictScanner.scan(modsDir(versionId)) }.getOrNull()
+            } ?: return@launch onResult(null, "检查更新失败：模组扫描失败")
+            // 用「基础版本 + 实际加载器」筛选，避免拿加载器版本身的 id 去查导致空结果
+            val result = ModUpdateChecker.checkUpdates(
+                mods = scanned.mods,
+                mcVersion = info.baseVersionId,
+                loader = info.loaderType ?: "fabric"
+            )
+            result.onSuccess { r ->
+                lastUpdates = r.updates
+                onResult(
+                    VerseModUpdateResultUi(
+                        updates = r.updates.map {
+                            VerseModUpdateUi(it.name, it.currentVersion, it.newVersion)
+                        },
+                        unknownCount = r.unknownCount
+                    ),
+                    null
+                )
+            }.onFailure { onResult(null, "检查更新失败：${it.message ?: "网络错误"}") }
+        }
+    }
+
+    override fun applyUpdates(
+        versionId: String,
+        names: List<String>,
+        onProgress: (Int, Int) -> Unit,
+        onResult: (Boolean, String?) -> Unit
+    ) {
+        val updates = lastUpdates.filter { it.name in names }
+        if (updates.isEmpty()) {
+            onResult(false, "没有可更新的模组")
+            return
+        }
+        scope.launch {
+            val dir = modsDir(versionId)
+            var success = 0
+            val failed = mutableListOf<String>()
+            withContext(Dispatchers.IO) {
+                updates.forEachIndexed { index, update ->
+                    val temp = File(dir, "${update.fileName}.download")
+                    val ok = runCatching {
+                        val client = okhttp3.OkHttpClient.Builder()
+                            .connectTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
+                            .readTimeout(60, java.util.concurrent.TimeUnit.SECONDS)
+                            .build()
+                        val request = okhttp3.Request.Builder()
+                            .url(update.downloadUrl)
+                            .header("User-Agent", "VerseExplorerX/0.1")
+                            .build()
+                        client.newCall(request).execute().use { response ->
+                            if (!response.isSuccessful) error("HTTP ${response.code}")
+                            response.body?.byteStream()?.use { input ->
+                                temp.outputStream().use { output -> input.copyTo(output) }
+                            } ?: error("空响应")
+                        }
+                        if (temp.length() <= 0L) error("下载内容为空")
+                        // 下载成功后才动旧文件，避免下载失败时丢模组
+                        val target = File(dir, update.fileName)
+                        val old = File(dir, update.currentFile)
+                        if (target.exists() && target.name != update.currentFile) target.delete()
+                        if (old.exists() && old.name != target.name) old.delete()
+                        if (target.exists()) target.delete()
+                        if (!temp.renameTo(target)) error("无法写入目标文件")
+                        true
+                    }.getOrElse {
+                        temp.delete()
+                        failed += "${update.name}（${it.message ?: "失败"}）"
+                        false
+                    }
+                    if (ok) success++
+                    withContext(Dispatchers.Main) { onProgress(index + 1, updates.size) }
+                }
+            }
+            tick.value++
+            val message = buildString {
+                append("更新完成：成功 $success 个")
+                if (failed.isNotEmpty()) append("，失败 ${failed.size} 个：${failed.joinToString("；")}")
+            }
+            onResult(true, message)
+        }
+    }
+
+    private fun loaderLabelOf(type: FclModLoaderType?): String = loaderLabel(type)
+}
+
+/** 加载器安装页的 Android 实现：复用 FclLoaderInstaller 与 ModLoaderManager */
+internal class AndroidLoaderInstallService(private val context: Context) : VerseLoaderInstallService {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val loaderManager = ModLoaderManager()
+
+    override fun current(versionId: String): VerseLoaderCurrentUi {
+        val gameDir = GameConfig.getGameDir(context)
+        val jsonFile = File(File(GameConfig.getVersionsDir(gameDir), versionId), "$versionId.json")
+        val json = runCatching {
+            com.google.gson.JsonParser.parseString(jsonFile.readText()).asJsonObject
+        }.getOrNull()
+        val info = LoaderTypeResolver.resolve(json, versionId)
+        return VerseLoaderCurrentUi(
+            versionId = versionId,
+            baseVersionId = info.baseVersionId,
+            installedLoaderLabel = LoaderTypeResolver.displayName(info.loaderType)
+        )
+    }
+
+    override fun loaders(): List<VerseLoaderOptionUi> = listOf(
+        ModLoaderType.FORGE,
+        ModLoaderType.NEOFORGE,
+        ModLoaderType.FABRIC,
+        ModLoaderType.QUILT,
+        ModLoaderType.OPTIFINE
+    ).map { VerseLoaderOptionUi(it.apiId, it.displayName) }
+
+    override fun targetVersionId(versionId: String, loaderId: String, loaderVersion: String): String {
+        val base = current(versionId).baseVersionId
+        return LoaderTypeResolver.targetVersionId(base, loaderId, loaderVersion)
+    }
+
+    override fun observeVersions(
+        versionId: String,
+        loaderId: String,
+        onState: (VerseLoaderVersionsUi) -> Unit
+    ): () -> Unit {
+        val base = current(versionId).baseVersionId
+        val type = loaderTypeOf(loaderId) ?: return {}
+        val job = scope.launch {
+            onState(VerseLoaderVersionsUi(loading = true))
+            val result = withContext(Dispatchers.IO) {
+                runCatching { loaderManager.fetchAvailableVersions(type, base) }
+            }
+            result.onSuccess { versions ->
+                onState(
+                    VerseLoaderVersionsUi(
+                        loading = false,
+                        error = if (versions.isEmpty()) "该加载器没有适用于 $base 的版本" else null,
+                        versions = versions.map { VerseLoaderOptionUi(it.version, it.version) },
+                        selected = versions.firstOrNull { it.stable }?.version
+                            ?: versions.firstOrNull()?.version.orEmpty()
+                    )
+                )
+            }.onFailure {
+                onState(
+                    VerseLoaderVersionsUi(
+                        loading = false,
+                        error = "获取版本列表失败：${it.message ?: "网络错误"}"
+                    )
+                )
+            }
+        }
+        return { job.cancel() }
+    }
+
+    override fun install(
+        versionId: String,
+        loaderId: String,
+        loaderVersion: String,
+        onStage: (String, Float) -> Unit,
+        onResult: (Boolean, String?) -> Unit
+    ) {
+        val gameDir = GameConfig.getGameDir(context)
+        val base = current(versionId).baseVersionId
+        val targetId = LoaderTypeResolver.targetVersionId(base, loaderId, loaderVersion)
+        val targetDir = File(GameConfig.getVersionsDir(gameDir), targetId)
+        // 已存在的同名加载器版本不重复安装，避免覆盖玩家可能已调好的配置
+        if (targetDir.exists()) {
+            onResult(false, "版本 $targetId 已存在，请直接在版本列表中切换使用")
+            return
+        }
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                FclLoaderInstaller.installFcl(
+                    gameDir = gameDir,
+                    versionId = base,
+                    loaderType = loaderId,
+                    loaderVersion = loaderVersion,
+                    baseVersionId = base,
+                    newVersionId = targetId,
+                    progress = { message, value ->
+                        onStage(message, value.coerceIn(0f, 1f))
+                    }
+                )
+            }
+            result.onSuccess {
+                runCatching { VersionsViewModel.shared(context as Application).loadLocalVersions() }
+                onResult(true, "已创建版本 $targetId，可在版本列表中切换使用")
+            }.onFailure {
+                onResult(false, "安装失败：${it.message ?: "未知错误"}")
+            }
+        }
+    }
+
+    private fun loaderTypeOf(loaderId: String): ModLoaderType? =
+        listOf(
+            ModLoaderType.FORGE,
+            ModLoaderType.NEOFORGE,
+            ModLoaderType.FABRIC,
+            ModLoaderType.QUILT,
+            ModLoaderType.OPTIFINE
+        ).firstOrNull { it.apiId == loaderId }
 }
 

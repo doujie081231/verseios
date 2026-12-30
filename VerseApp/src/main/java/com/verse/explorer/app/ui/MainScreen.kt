@@ -34,9 +34,13 @@ import com.verse.explorer.app.host.AndroidHostPickerBridge
 import com.verse.explorer.app.ui.components.ModpackImportFlow
 import com.verse.explorer.app.ui.components.RoseLoader
 import com.verse.explorer.app.ui.components.UpdateDialog
+import com.verse.explorer.app.ui.host.InstalledModsPage
 import com.verse.explorer.app.ui.host.InstalledVersionsPage
+import com.verse.explorer.app.ui.host.LoaderInstallPage
 import com.verse.explorer.app.ui.host.VerseInstalledVersionProvider
 import com.verse.explorer.app.ui.host.VerseVersionCatalogProvider
+import com.verse.explorer.app.ui.host.VersionFolderPage
+import com.verse.explorer.app.ui.host.WorldsPage
 import com.verse.explorer.app.ui.host.VerseVersionSettingsPage
 import com.verse.explorer.app.ui.host.VerseVersionSettingsProvider
 import com.verse.explorer.app.ui.host.VerseVersionSubPage
@@ -204,7 +208,31 @@ fun MainScreen(
             }
             composable("installed_mods/{versionId}") { backStackEntry ->
                 val versionId = backStackEntry.arguments?.getString("versionId") ?: ""
-                InstalledModsScreen(versionId = versionId, navController = navController)
+                val modsDirPath = remember(versionId) {
+                    val gameDir = GameConfig.getGameDir(context)
+                    val isolated = com.verse.explorer.core.data.VersionSettingsRepository(context)
+                        .getVersionSettings(versionId).let { it.usesGlobal || it.isolateGameDir }
+                    val base = if (isolated) File(GameConfig.getVersionsDir(gameDir), versionId) else gameDir
+                    File(base, "mods").apply { mkdirs() }.absolutePath
+                }
+                InstalledModsPage(
+                    versionId = versionId,
+                    modIcon = { item ->
+                        ModIconBox(
+                            modFile = java.nio.file.Paths.get(modsDirPath, item.fileName),
+                            logoPath = item.logoPath
+                        )
+                    }
+                )
+                // 独立路由下补一个返回入口（子页插槽形态不需要）
+                Box(Modifier.fillMaxSize()) {
+                    com.verse.explorer.app.ui.components.PcButton(
+                        text = "返回",
+                        onClick = { navController.navigateUp() },
+                        variant = com.verse.explorer.app.ui.components.PcButtonVariant.GHOST,
+                        modifier = Modifier.align(Alignment.TopEnd).padding(12.dp)
+                    )
+                }
             }
             composable("version_detail/{versionId}?type={versionType}&url={versionUrl}") { backStackEntry ->
                 val versionId = backStackEntry.arguments?.getString("versionId") ?: ""
@@ -462,6 +490,12 @@ private fun VersionSettingsRoute(navController: NavHostController, versionId: St
     val isolateGameDir = remember(versionId, tick) {
         service?.versionSettings(versionId)?.isolateGameDir ?: true
     }
+    // 模组图标插槽需要模组目录的绝对路径
+    val modsDirPath = remember(versionId) {
+        val gameDir = GameConfig.getGameDir(context)
+        val base = if (isolateGameDir) File(GameConfig.getVersionsDir(gameDir), versionId) else gameDir
+        File(base, "mods").apply { mkdirs() }.absolutePath
+    }
 
     // 导出整合包：把版本目录打包成 zip 写到用户选的位置
     val exportLauncher = rememberLauncherForActivityResult(
@@ -502,6 +536,31 @@ private fun VersionSettingsRoute(navController: NavHostController, versionId: St
         }
     }
 
+    // 实例目录 / 存档的导入导出：选择器在组合里，服务层只管把 Uri 落盘
+    var pendingInstancePick by remember { mutableStateOf<((Uri?) -> Unit)?>(null) }
+    var pendingWorldPick by remember { mutableStateOf<((Uri?) -> Unit)?>(null) }
+    val instanceImportPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri ->
+        val callback = pendingInstancePick
+        pendingInstancePick = null
+        callback?.invoke(uri)
+    }
+    val worldImportPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri ->
+        val callback = pendingWorldPick
+        pendingWorldPick = null
+        callback?.invoke(uri)
+    }
+    val worldExportPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        val callback = pendingWorldPick
+        pendingWorldPick = null
+        callback?.invoke(uri)
+    }
+
     DisposableEffect(Unit) {
         AndroidHostPickerBridge.onPickVersionIcon = { id ->
             iconTarget = id
@@ -515,11 +574,26 @@ private fun VersionSettingsRoute(navController: NavHostController, versionId: St
         AndroidHostPickerBridge.onOpenRendererConfig = { id, rendererId ->
             rendererConfig = id to rendererId
         }
+        AndroidHostPickerBridge.onPickInstanceFile = { _, _, callback ->
+            pendingInstancePick = callback
+            instanceImportPicker.launch("*/*")
+        }
+        AndroidHostPickerBridge.onPickWorldFile = { _, callback ->
+            pendingWorldPick = callback
+            worldImportPicker.launch("*/*")
+        }
+        AndroidHostPickerBridge.onCreateWorldExport = { _, name, callback ->
+            pendingWorldPick = callback
+            worldExportPicker.launch("$name.zip")
+        }
         onDispose {
             AndroidHostPickerBridge.onPickVersionIcon = null
             AndroidHostPickerBridge.onExportVersion = null
             AndroidHostPickerBridge.onOpenVersionFolder = null
             AndroidHostPickerBridge.onOpenRendererConfig = null
+            AndroidHostPickerBridge.onPickInstanceFile = null
+            AndroidHostPickerBridge.onPickWorldFile = null
+            AndroidHostPickerBridge.onCreateWorldExport = null
         }
     }
 
@@ -547,27 +621,32 @@ private fun VersionSettingsRoute(navController: NavHostController, versionId: St
         ),
         subPageContent = { key ->
             when (key) {
-                "mods" -> InstalledModsScreen(
+                "mods" -> InstalledModsPage(
                     versionId = versionId,
-                    navController = navController,
-                    embedded = true
+                    modIcon = { item ->
+                        ModIconBox(
+                            modFile = java.nio.file.Paths.get(modsDirPath, item.fileName),
+                            logoPath = item.logoPath
+                        )
+                    }
                 )
-                "resourcepacks" -> VersionFolderTab(
+                "resourcepacks" -> VersionFolderPage(
                     versionId = versionId,
-                    subDir = "resourcepacks",
-                    isolateGameDir = isolateGameDir,
+                    folder = "resourcepacks",
                     title = "材质包",
                     importLabel = "导入材质包"
                 )
-                "shaders" -> VersionFolderTab(
+                "shaders" -> VersionFolderPage(
                     versionId = versionId,
-                    subDir = "shaderpacks",
-                    isolateGameDir = isolateGameDir,
+                    folder = "shaderpacks",
                     title = "光影包",
                     importLabel = "导入光影包"
                 )
-                "saves" -> WorldsTab(versionId = versionId, isolateGameDir = isolateGameDir)
-                "loader" -> LoaderInstallTab(versionId = versionId)
+                "saves" -> WorldsPage(
+                    versionId = versionId,
+                    worldIcon = { world -> WorldIcon(iconPath = world.iconPath) }
+                )
+                "loader" -> LoaderInstallPage(versionId = versionId)
                 else -> Box(Modifier.fillMaxSize())
             }
         },
