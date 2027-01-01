@@ -19,6 +19,9 @@ import com.verse.explorer.app.horizon.HorizonPrep
 import com.verse.explorer.app.horizon.HorizonPrepLog
 import com.verse.explorer.app.ui.CleanupPlan
 import com.verse.explorer.app.ui.buildCleanupPlan
+import com.verse.explorer.app.ui.host.VerseFeedbackLog
+import com.verse.explorer.app.ui.host.VerseFeedbackProvider
+import com.verse.explorer.app.ui.host.VerseFeedbackService
 import com.verse.explorer.app.ui.host.VerseHorizonProvider
 import com.verse.explorer.app.ui.host.VerseHorizonService
 import com.verse.explorer.app.ui.host.VerseInstalledVersionProvider
@@ -38,6 +41,7 @@ import com.verse.explorer.app.viewmodel.VerseLoginState
 import com.verse.explorer.app.viewmodel.VersionsViewModel
 import com.verse.explorer.core.config.GameConfig
 import com.verse.explorer.core.data.SettingsRepository
+import com.verse.explorer.core.data.feedback.FeedbackRepository
 import com.verse.explorer.core.data.VersionMetaRepository
 import com.verse.explorer.core.data.VersionSettingsRepository
 import com.verse.explorer.core.java.JavaRuntimeManager
@@ -139,6 +143,7 @@ internal fun installAndroidHostServices(context: Context) {
     VerseModsProvider.service = AndroidModsService(appContext)
     VerseLoaderInstallProvider.service = AndroidLoaderInstallService(appContext)
     VerseJavaProvider.service = AndroidJavaService(appContext)
+    VerseFeedbackProvider.service = AndroidFeedbackService(appContext)
     installRemoteImageLoader(appContext)
 }
 
@@ -189,6 +194,9 @@ internal object AndroidHostPickerBridge {
 
     /** Java 管理页导入本地运行时：壳弹系统选择器（zip），把选中的 Uri 交回（null = 取消） */
     var pickJavaArchive: (((Uri?) -> Unit) -> Unit)? = null
+
+    /** 反馈页选择截图/视频：壳弹系统照片选择器，把选中的 Uri 列表交回 */
+    var pickFeedbackMedia: (((List<Uri>) -> Unit) -> Unit)? = null
 
     /** 存档导入：壳弹系统选择器 */
     var onPickWorldFile: ((String, (Uri?) -> Unit) -> Unit)? = null
@@ -1859,5 +1867,126 @@ internal class AndroidJavaService(private val context: Context) : VerseJavaServi
     }
 
     override fun refresh() = Unit
+}
+
+/**
+ * 问题反馈页的安卓实现：环境信息、站点验证码与签名密钥、日志采集、截图选择、提交通道
+ * 全部沿用 [FeedbackRepository]；选图交给界面层注册的系统照片选择器
+ * （[AndroidHostPickerBridge.pickFeedbackMedia]）。
+ */
+internal class AndroidFeedbackService(private val context: Context) : VerseFeedbackService {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    /** 最近一次采集的日志文件：提交时按名字还原成 File */
+    private var lastLogFiles: List<File> = emptyList()
+
+    /** 页面加载时取过一次，提交时复用（与原版一致：只取一次） */
+    private var signKey: String = ""
+
+    override fun envRows(): List<Pair<String, String>> {
+        val versionName = runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName
+        }.getOrNull() ?: "未知"
+        return listOf(
+            "启动器版本" to "VerseExplorer $versionName",
+            "操作系统" to "Android ${android.os.Build.VERSION.RELEASE} · ${android.os.Build.MODEL}",
+            "Java" to "Java ${SettingsRepository.getJavaVersion()}"
+        )
+    }
+
+    override suspend fun fetchCaptcha(): Pair<String, String> = FeedbackRepository.fetchCaptcha()
+
+    override suspend fun fetchSignKey(): String {
+        val key = FeedbackRepository.fetchSignKey()
+        signKey = key
+        return key
+    }
+
+    override suspend fun collectLogs(category: String): List<VerseFeedbackLog> {
+        val files = withContext(Dispatchers.IO) {
+            FeedbackRepository.collectLogs(context.applicationContext, category)
+        }
+        lastLogFiles = files
+        return files.map { VerseFeedbackLog(it.name, it.length()) }
+    }
+
+    override fun pickMedia(onPicked: (List<Pair<String, ByteArray>>) -> Unit) {
+        val picker = AndroidHostPickerBridge.pickFeedbackMedia
+        if (picker == null) {
+            onPicked(emptyList())
+            return
+        }
+        picker { uris ->
+            scope.launch {
+                val read = withContext(Dispatchers.IO) {
+                    uris.mapNotNull { uri ->
+                        runCatching {
+                            val name = displayNameOf(uri)
+                            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                                ?: return@runCatching null
+                            name to bytes
+                        }.getOrNull()
+                    }
+                }
+                onPicked(read)
+            }
+        }
+    }
+
+    override suspend fun submit(
+        captchaId: String,
+        captchaInput: String,
+        category: String,
+        categoryLabel: String,
+        title: String,
+        description: String,
+        contact: String,
+        env: String,
+        logs: List<VerseFeedbackLog>,
+        media: List<Pair<String, ByteArray>>
+    ): String? {
+        val keys = if (signKey.isBlank()) fetchSignKey() else signKey
+        // 日志按名字映射回文件；名字对不上（采集后被清理）时跳过，避免整单失败
+        val logFiles = logs.mapNotNull { log -> lastLogFiles.firstOrNull { it.name == log.name && it.exists() } }
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                FeedbackRepository.submitFeedback(
+                    captchaId = captchaId,
+                    captchaInput = captchaInput.trim(),
+                    category = category,
+                    categoryLabel = categoryLabel,
+                    title = title.trim(),
+                    description = description.trim(),
+                    contact = contact.trim(),
+                    signKey = keys,
+                    env = env,
+                    logFiles = logFiles,
+                    mediaFiles = media
+                )
+            }.getOrElse { "提交失败：${it.message}" }
+        }
+    }
+
+    override fun openSite() {
+        runCatching {
+            context.startActivity(
+                android.content.Intent(
+                    android.content.Intent.ACTION_VIEW,
+                    Uri.parse("https://verselauncher.cn")
+                )
+            )
+        }
+    }
+
+    private fun displayNameOf(uri: Uri): String {
+        val queried = runCatching {
+            context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                val idx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0 && cursor.moveToFirst()) cursor.getString(idx) else null
+            }
+        }.getOrNull()
+        return queried ?: uri.lastPathSegment ?: "attachment"
+    }
 }
 

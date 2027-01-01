@@ -198,7 +198,7 @@ fun MainScreen(
             composable(Screen.Lan.route) { LanScreen(navController) }
             composable(Screen.Transfer.route) { TransferScreen() }
             composable(Screen.Java.route) { JavaSettingsRoute(navController) }
-            composable(Screen.Console.route) { ConsoleScreen(navController) }
+            composable(Screen.Console.route) { FeedbackRoute() }
             composable("installed_versions") {
                 InstalledVersionsRoute(navController = navController)
             }
@@ -330,6 +330,33 @@ private fun JavaSettingsRoute(navController: NavHostController) {
     com.verse.explorer.app.ui.host.VerseJavaSettingsPage(
         onBack = { navController.popBackStack() }
     )
+}
+
+/**
+ * 「问题反馈」路由：渲染共享页 [com.verse.explorer.app.ui.host.VerseFeedbackPage]，
+ * 数据与环境信息来自 [com.verse.explorer.app.ui.host.VerseFeedbackProvider]（Android 实现在
+ * host/AndroidHostServices.kt）。截图/视频选择需要系统照片选择器，只能在这里注册后转发。
+ */
+@Composable
+private fun FeedbackRoute() {
+    var pendingPick by remember { mutableStateOf<((List<Uri>) -> Unit)?>(null) }
+    val mediaPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(10)
+    ) { uris -> pendingPick?.invoke(uris); pendingPick = null }
+
+    DisposableEffect(Unit) {
+        AndroidHostPickerBridge.pickFeedbackMedia = { callback ->
+            pendingPick = callback
+            mediaPicker.launch(
+                androidx.activity.result.PickVisualMediaRequest(
+                    ActivityResultContracts.PickVisualMedia.ImageAndVideo
+                )
+            )
+        }
+        onDispose { AndroidHostPickerBridge.pickFeedbackMedia = null }
+    }
+
+    com.verse.explorer.app.ui.host.VerseFeedbackPage()
 }
 
 /**
