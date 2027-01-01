@@ -1169,17 +1169,78 @@ object VerseGamepadProvider {
     var service: VerseGamepadService? = null
 }
 
-/** 联机页平台能力：网络信息 + 多人联机开关 + 日志导出 */
+/**
+ * 联机页平台能力：网络信息 + 多人联机开关 + 日志导出。
+ *
+ * 左栏子页由能力开关驱动：「陶瓦联机」「红石联机」「联机隧道」分别对应
+ * [supportsTerracotta] / [supportsRedstone] / [supportsTunnel]，
+ * 平台不接入时共享页自动隐藏对应入口；「本机局域网IP」「使用说明」始终展示。
+ */
 interface VerseLanService {
     fun localIps(): List<String>
     fun isMultiplayerEnabled(): Boolean
     fun setMultiplayerEnabled(enabled: Boolean)
     /** 导出/分享联机日志；不支持的平台为空操作 */
     fun shareLog() = Unit
+
+    // ---- 以下为能力开关：默认按平台是否注册了对应服务推断 ----
+
+    /**
+     * 是否支持陶瓦联机（Terracotta）：出现「陶瓦联机」子页。
+     * 默认跟随 [VerseTerracottaProvider] 是否注入实现。
+     */
+    fun supportsTerracotta(): Boolean = VerseTerracottaProvider.service != null
+
+    /** 是否支持红石联机（RedStone 中转隧道）：出现「红石联机」子页；默认不支持 */
+    fun supportsRedstone(): Boolean = false
+
+    /**
+     * 是否支持 P2P 联机隧道（sculk / iroh）：出现「联机隧道」子页。
+     * 默认跟随 [VerseTunnelProvider] 是否注入实现（iOS 已接入，行为保持不变）。
+     */
+    fun supportsTunnel(): Boolean = VerseTunnelProvider.service != null
 }
 
 object VerseLanProvider {
     var service: VerseLanService? = null
+}
+
+/** 陶瓦联机页的状态快照（启动器侧只承载开关与用户须知） */
+data class VerseTerracottaUi(
+    /** 是否已启用多人联机 */
+    val enabled: Boolean = false,
+    /** 已经确认过的用户须知版本；小于 [noticeVersion] 时需要弹用户须知 */
+    val acceptedNoticeVersion: Int = 0,
+    /** 当前用户须知版本（平台内置） */
+    val noticeVersion: Int = 0
+)
+
+/**
+ * 陶瓦联机页的平台能力：联机开关 / 用户须知 / 日志导出 / 官网入口。
+ *
+ * 房间的创建与加入需要游戏进程与 VPN 授权上下文，由平台自己的联机菜单承载
+ * （安卓为游戏内联机菜单），启动器页只负责开关、教程与日志。
+ * 全部方法都有默认实现：平台不接入时页面自动隐藏（iOS 行为不变）。
+ */
+interface VerseTerracottaService {
+    /** 读取当前状态（开关 + 用户须知版本） */
+    fun state(): VerseTerracottaUi = VerseTerracottaUi()
+
+    /** 设置多人联机开关：平台负责持久化，开启时顺带申请通知权限 */
+    fun setEnabled(enabled: Boolean) = Unit
+
+    /** 确认用户须知并启用联机 */
+    fun acceptNotice() = Unit
+
+    /** 导出 / 分享联机核心日志 */
+    fun shareLog() = Unit
+
+    /** 打开官网（「关于 EasyTier」卡片） */
+    fun openHomepage() = Unit
+}
+
+object VerseTerracottaProvider {
+    var service: VerseTerracottaService? = null
 }
 
 /** 联机隧道状态快照 */

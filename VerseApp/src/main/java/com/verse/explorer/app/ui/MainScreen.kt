@@ -198,7 +198,7 @@ fun MainScreen(
             composable(Screen.Settings.route) { SettingsRoute(navController) }
             composable(Screen.Accounts.route) { AccountsRoute(navController) }
             composable("skin_library") { SkinLibraryRoute(navController) }
-            composable(Screen.Lan.route) { LanScreen(navController) }
+            composable(Screen.Lan.route) { LanRoute() }
             composable(Screen.Transfer.route) { TransferScreen() }
             composable(Screen.Java.route) { JavaSettingsRoute(navController) }
             composable(Screen.Console.route) { FeedbackRoute() }
@@ -392,6 +392,18 @@ private fun SettingsRoute(navController: NavHostController) {
         pointerContent = { AndroidMousePointerSection() },
         aboutContent = { AndroidAboutExtras() }
     )
+}
+
+/**
+ * 「联机」路由：渲染共享页 [com.verse.explorer.app.ui.host.VerseLanPage]。
+ *
+ * 子页由平台能力开关驱动：陶瓦联机 / 红石联机 / 本机局域网IP / 使用说明（安卓未接入
+ * sculk 隧道，故无「联机隧道」）。能力与动作来自 `VerseLanProvider` /
+ * `VerseTerracottaProvider`（Android 实现见 host/AndroidHostServices.kt）。
+ */
+@Composable
+private fun LanRoute() {
+    com.verse.explorer.app.ui.host.VerseLanPage()
 }
 
 /**

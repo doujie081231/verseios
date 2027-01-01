@@ -148,6 +148,14 @@ import com.verse.explorer.app.ui.host.VerseWorldUi
 import com.verse.explorer.app.ui.host.VerseWorldsProvider
 import com.verse.explorer.app.ui.host.VerseWorldsService
 import com.verse.explorer.app.ui.host.VerseWorldsUi
+import com.verse.explorer.app.ui.host.VerseLanProvider
+import com.verse.explorer.app.ui.host.VerseLanService
+import com.verse.explorer.app.ui.host.VerseTerracottaProvider
+import com.verse.explorer.app.ui.host.VerseTerracottaService
+import com.verse.explorer.app.ui.host.VerseTerracottaUi
+import com.verse.explorer.core.data.lan.LanNetworkScanner
+import com.verse.explorer.app.terracotta.TerracottaController
+import com.verse.explorer.app.terracotta.TerracottaMultiplayerDialog
 import com.verse.explorer.app.ui.loaderLabel
 import com.verse.explorer.app.ui.VerseRunGameRepository
 import com.verse.explorer.app.game.LoaderTypeResolver
@@ -210,6 +218,8 @@ internal fun installAndroidHostServices(context: Context) {
     VerseControlLayoutsProvider.service = AndroidControlLayoutsService(appContext)
     VerseControlSettingsProvider.service = AndroidControlSettingsService(appContext)
     VerseGamepadProvider.service = AndroidGamepadService(appContext)
+    VerseLanProvider.service = AndroidLanService(appContext)
+    VerseTerracottaProvider.service = AndroidTerracottaService(appContext)
     installRemoteImageLoader(appContext)
 }
 
@@ -3140,6 +3150,118 @@ internal class AndroidGamepadService(private val context: Context) : VerseGamepa
 
     override fun resetAll(mode: String) =
         GamepadBindingsRepository.resetAll(context, modeOf(mode))
+}
+
+// ==================== 联机页（VerseLanPage） ====================
+
+/** 陶瓦联机开关与用户须知在 SharedPreferences 里的键（与迁移前设置页一致） */
+private const val TERRACOTTA_PREFS = "third_party"
+private const val KEY_TERRACOTTA_ENABLED = "terracotta"
+private const val KEY_TERRACOTTA_NOTICE = "terracotta_user_notice"
+
+private fun terracottaPrefs(context: Context) =
+    context.getSharedPreferences(TERRACOTTA_PREFS, Context.MODE_PRIVATE)
+
+/**
+ * 联机页的安卓实现：局域网 IP、多人联机开关与联机日志分享，以及三个子页的能力开关。
+ *
+ * 陶瓦 / 红石在安卓均已接入，sculk 隧道尚未接入 → 「联机隧道」子页不出现。
+ */
+internal class AndroidLanService(private val context: Context) : VerseLanService {
+
+    /** 分享日志会走系统 chooser，必须拿 Activity 上下文（应用上下文会抛 NEW_TASK 异常） */
+    private fun activityContext(): Context =
+        (context as? VerseApplication)?.currentActivity ?: context
+
+    override fun localIps(): List<String> =
+        runCatching { LanNetworkScanner.getLocalIPs() }.getOrDefault(emptyList())
+
+    override fun isMultiplayerEnabled(): Boolean =
+        terracottaPrefs(context).getBoolean(KEY_TERRACOTTA_ENABLED, false)
+
+    override fun setMultiplayerEnabled(enabled: Boolean) {
+        terracottaPrefs(context).edit().putBoolean(KEY_TERRACOTTA_ENABLED, enabled).apply()
+    }
+
+    /** 与迁移前的「导出联机核心日志」卡片一致：仍由 [TerracottaMultiplayerDialog] 分享 */
+    override fun shareLog() {
+        runCatching { TerracottaMultiplayerDialog.shareLogFile(activityContext()) }
+    }
+
+    override fun supportsTerracotta(): Boolean = true
+
+    override fun supportsRedstone(): Boolean = true
+
+    override fun supportsTunnel(): Boolean = false
+}
+
+/**
+ * 陶瓦联机页的安卓实现：开关 / 用户须知 / 日志导出 / 官网入口。
+ *
+ * 开关与须知版本的 localStorage 与迁移前完全一致（`third_party` 里的
+ * `terracotta` 与 `terracotta_user_notice`），房间的创建/加入仍在游戏内联机菜单。
+ */
+internal class AndroidTerracottaService(private val context: Context) : VerseTerracottaService {
+
+    private fun activityContext(): Context =
+        (context as? VerseApplication)?.currentActivity ?: context
+
+    override fun state(): VerseTerracottaUi {
+        val prefs = terracottaPrefs(context)
+        return VerseTerracottaUi(
+            enabled = prefs.getBoolean(KEY_TERRACOTTA_ENABLED, false),
+            acceptedNoticeVersion = prefs.getInt(KEY_TERRACOTTA_NOTICE, 0),
+            noticeVersion = runCatching { TerracottaController.getUserNoticeVersion() }.getOrDefault(0)
+        )
+    }
+
+    override fun setEnabled(enabled: Boolean) {
+        terracottaPrefs(context).edit().putBoolean(KEY_TERRACOTTA_ENABLED, enabled).apply()
+        if (enabled) requestNotificationPermission()
+    }
+
+    override fun acceptNotice() {
+        terracottaPrefs(context).edit()
+            .putInt(
+                KEY_TERRACOTTA_NOTICE,
+                runCatching { TerracottaController.getUserNoticeVersion() }.getOrDefault(0)
+            )
+            .apply()
+        setEnabled(true)
+    }
+
+    override fun shareLog() {
+        runCatching { TerracottaMultiplayerDialog.shareLogFile(activityContext()) }
+    }
+
+    override fun openHomepage() {
+        runCatching {
+            context.startActivity(
+                android.content.Intent(
+                    android.content.Intent.ACTION_VIEW,
+                    Uri.parse("https://easytier.cn/")
+                ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }
+    }
+
+    /** 与迁移前一致：Android 13+ 开启联机时申请通知权限（联机状态靠前台通知展示） */
+    private fun requestNotificationPermission() {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) return
+        val activity = (context as? VerseApplication)?.currentActivity ?: return
+        val granted = androidx.core.content.ContextCompat.checkSelfPermission(
+            activity,
+            android.Manifest.permission.POST_NOTIFICATIONS
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (granted) return
+        runCatching {
+            androidx.core.app.ActivityCompat.requestPermissions(
+                activity,
+                arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
+                0x4C4E
+            )
+        }
+    }
 }
 
 /**

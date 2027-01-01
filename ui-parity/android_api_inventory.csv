@@ -34,7 +34,6 @@
 "InstalledModsScreen.kt","launcher","android.app.Activity | android.graphics.BitmapFactory | android.provider.OpenableColumns"
 "InstalledVersionsScreen.kt","launcher","android.net.Uri"
 "InstalledVersionsUtils.kt","launcher","android.content.Context | android.net.Uri | android.provider.DocumentsContract"
-"LanScreen.kt","launcher","android.Manifest | android.content.Context | android.content.Intent | android.content.pm.PackageManager | android.net.Uri | android.os.Build"
 "MainScreen.kt","launcher","android.content.Context | android.net.Uri | android.os.Build"
 "MicrosoftLoginScreen.kt","launcher","android.annotation.SuppressLint | android.content.Context | android.content.Intent | android.graphics.Bitmap | android.net.ConnectivityManager | android.net.NetworkCapabilities | android.net.Uri | android.os.Build | android.webkit.CookieManager | android.webkit.RenderProcessGoneDetail | android.webkit.SslErrorHandler | android.webkit.WebChromeClient | android.webkit.WebResourceError | android.webkit.WebResourceRequest | android.webkit.WebResourceResponse | android.webkit.WebSettings | android.webkit.WebView | android.webkit.WebViewClient"
 "ModDetailComponents.kt","launcher","android.content.Intent | android.net.Uri | android.widget.TextView | android.widget.Toast"
