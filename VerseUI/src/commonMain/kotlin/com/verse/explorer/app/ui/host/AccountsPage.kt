@@ -199,7 +199,8 @@ fun VerseAccountsPage(
                 }
             },
             onOpenSkinLibrary = {
-                // 平台接管皮肤库时（Android 的 SkinLibraryScreen）不切内置皮肤库
+                // 平台接管皮肤库时（返回 true）不切内置皮肤库；各端现在都返回 false，
+                // 统一进共享皮肤库页（VerseSkinPage）
                 if (service?.openSkinLibrary() != true) {
                     detailAccount = null
                     showSkins = true

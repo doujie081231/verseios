@@ -741,6 +741,57 @@ object VerseAccountDetailProvider {
     var service: VerseAccountDetailService? = null
 }
 
+/** 皮肤站皮肤库里的一件公开皮肤（展示模型） */
+data class VerseSkinLibraryItemUi(
+    /** 皮肤站 tid（应用皮肤时回传给平台） */
+    val id: Int = 0,
+    val name: String = "",
+    /** classic / slim，对应皮肤站的 steve / alex */
+    val model: String = "classic",
+    /** 皮肤图片直链：由服务端给出，页面不自己拼地址 */
+    val url: String = "",
+    val likes: Int = 0
+) {
+    val isSlim: Boolean get() = model == "slim"
+}
+
+/** 皮肤库一页数据：分页信息 + 总数；[error] 非空表示这一页加载失败 */
+data class VerseSkinLibraryPageUi(
+    val page: Int = 0,
+    val total: Int = 0,
+    val items: List<VerseSkinLibraryItemUi> = emptyList(),
+    val error: String? = null
+)
+
+/**
+ * 「皮肤库」页的平台能力：公开皮肤列表（分页）、当前换肤账号、应用皮肤、卡片缩略图。
+ *
+ * 账号类型判定、站点地址选择、换肤请求下发都在平台侧，页面只消费展示模型。
+ * 全部方法都有默认实现：平台不接入时页面按「加载失败」降级（iOS 不接也不崩）。
+ */
+interface VerseSkinLibraryService {
+    /** 当前要换肤的账号名；null = 还没有账号（页面显示「先添加一个账号」） */
+    fun currentAccountName(): String? = null
+
+    /** 读取一页公开皮肤（page 从 1 开始）；失败时把文案放进 [VerseSkinLibraryPageUi.error] */
+    suspend fun loadPage(page: Int): VerseSkinLibraryPageUi =
+        VerseSkinLibraryPageUi(page = page, error = "当前平台不支持皮肤库")
+
+    /** 卡片缩略图：平台有离屏渲染时给预渲染的人形位图；null 时页面用共享 3D 组件渲染 */
+    suspend fun thumbnail(skin: VerseSkinLibraryItemUi): androidx.compose.ui.graphics.ImageBitmap? = null
+
+    /** 把皮肤应用到当前账号；message 是给用户看的说明，页面拼成「「名称」说明」 */
+    fun applySkin(skin: VerseSkinLibraryItemUi, onResult: (Boolean, String?) -> Unit) =
+        onResult(false, "当前平台不支持切换皮肤")
+
+    /** 换肤成功后刷新账号列表（头像 / 皮肤缓存已失效） */
+    fun refreshAccounts() = Unit
+}
+
+object VerseSkinLibraryProvider {
+    var service: VerseSkinLibraryService? = null
+}
+
 /** 引擎设置快照（iOS 侧对应 Amethyst 的 launcher_preferences） */
 data class VerseEngineSettings(
     val memoryMb: Int = 1024,

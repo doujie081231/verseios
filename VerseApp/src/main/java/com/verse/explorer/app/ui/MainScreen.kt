@@ -197,7 +197,7 @@ fun MainScreen(
             composable(Screen.Shaders.route) { ShadersScreen(navController) }
             composable(Screen.Settings.route) { SettingsRoute(navController) }
             composable(Screen.Accounts.route) { AccountsRoute(navController) }
-            composable("skin_library") { SkinLibraryScreen(navController) }
+            composable("skin_library") { SkinLibraryRoute(navController) }
             composable(Screen.Lan.route) { LanScreen(navController) }
             composable(Screen.Transfer.route) { TransferScreen() }
             composable(Screen.Java.route) { JavaSettingsRoute(navController) }
@@ -360,6 +360,16 @@ private fun FeedbackRoute() {
     }
 
     com.verse.explorer.app.ui.host.VerseFeedbackPage()
+}
+
+/**
+ * 「皮肤库」路由：渲染共享页 [com.verse.explorer.app.ui.host.VerseSkinPage]，公开皮肤列表、
+ * 当前换肤账号与换肤动作来自 [com.verse.explorer.app.ui.host.VerseSkinLibraryProvider]
+ * （Android 实现见 host/AndroidHostServices.kt）。
+ */
+@Composable
+private fun SkinLibraryRoute(navController: NavHostController) {
+    com.verse.explorer.app.ui.host.VerseSkinPage(onBack = { navController.navigateUp() })
 }
 
 /**

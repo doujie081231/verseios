@@ -6,6 +6,8 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.drawable.toBitmap
 import coil.imageLoader
@@ -65,6 +67,10 @@ import com.verse.explorer.core.account.AccountType
 import com.verse.explorer.core.data.account.CapeRepository
 import com.verse.explorer.core.data.account.MsSkinRepository
 import com.verse.explorer.core.data.account.SkinUploadRepository
+import com.verse.explorer.core.account.SkinItem
+import com.verse.explorer.core.account.SkinApplier
+import com.verse.explorer.core.account.SkinLibraryApi
+import com.verse.explorer.core.account.VerseQuickLogin
 import com.verse.explorer.app.ui.versionTypeLabel
 import com.verse.explorer.app.viewmodel.AccountsViewModel
 import com.verse.explorer.app.viewmodel.MicrosoftLoginState
@@ -103,6 +109,10 @@ import com.verse.explorer.app.ui.host.VerseAccountDetailProvider
 import com.verse.explorer.app.ui.host.VerseAccountDetailService
 import com.verse.explorer.app.ui.host.VerseAccountDetailUi
 import com.verse.explorer.app.ui.host.VerseAccountSkinUi
+import com.verse.explorer.app.ui.host.VerseSkinLibraryItemUi
+import com.verse.explorer.app.ui.host.VerseSkinLibraryPageUi
+import com.verse.explorer.app.ui.host.VerseSkinLibraryProvider
+import com.verse.explorer.app.ui.host.VerseSkinLibraryService
 import com.verse.explorer.app.ui.host.VerseAuthlibProfileUi
 import com.verse.explorer.app.ui.host.VerseAuthlibServerUi
 import com.verse.explorer.app.ui.host.VerseInstanceFileUi
@@ -186,6 +196,7 @@ internal fun installAndroidHostServices(context: Context) {
     VerseVersionSettingsProvider.service = AndroidVersionSettingsService(appContext)
     VerseAccountProvider.service = AndroidAccountService(appContext)
     VerseAccountDetailProvider.service = AndroidAccountDetailService(appContext)
+    VerseSkinLibraryProvider.service = AndroidSkinLibraryService(appContext)
     VerseVersionCatalogProvider.service = AndroidVersionCatalogService(appContext)
     VerseInstanceFilesProvider.service = AndroidInstanceFilesService(appContext)
     VerseWorldsProvider.service = AndroidWorldsService(appContext)
@@ -240,9 +251,6 @@ internal object AndroidHostPickerBridge {
 
     /** 打开渲染器参数配置弹窗 */
     var onOpenRendererConfig: ((String, String) -> Unit)? = null
-
-    /** 打开皮肤库（Android 的 SkinLibraryScreen） */
-    var onOpenSkinLibrary: (() -> Unit)? = null
 
     /** 实例目录导入：壳弹系统选择器，把选中的 Uri 交回（null = 取消） */
     var onPickInstanceFile: ((String, String, (Uri?) -> Unit) -> Unit)? = null
@@ -936,11 +944,11 @@ internal class AndroidAccountService(private val context: Context) : VerseAccoun
         runCatching { viewModel.cancelVerseLogin() }
     }
 
-    override fun openSkinLibrary(): Boolean {
-        val open = AndroidHostPickerBridge.onOpenSkinLibrary ?: return false
-        open()
-        return true
-    }
+    /**
+     * 皮肤库：不再由平台页接管，共享账户页直接用同一份共享皮肤库页
+     * （[VerseSkinLibraryProvider]）。Android 的账户详情仍可显式跳 `skin_library` 路由。
+     */
+    override fun openSkinLibrary(): Boolean = false
 
     /** 账户模型 → 共享展示模型 */
     private fun com.verse.explorer.core.account.Account.toUi() = VerseAccountUi(
@@ -1166,6 +1174,95 @@ internal class AndroidAccountDetailService(private val context: Context) : Verse
 
     private fun decodeBitmap(file: File) =
         runCatching { BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap() }.getOrNull()
+}
+
+/**
+ * 「皮肤库」的 Android 实现：公开皮肤列表来自 Verse 皮肤站（[SkinLibraryApi]），换肤直接作用于
+ * 「当前选中的账号」（[SkinApplier]：微软走官方接口、外置走其验证服务器、离线落本地）。
+ *
+ * 站点地址的选法与旧页一致：外置登录账号用其验证服务器的 origin，其余账号回落官方皮肤站；
+ * 卡片缩略图沿用 [SkinFigureRenderer] 的离屏人形渲染（与账户详情页同一套缓存）。
+ */
+internal class AndroidSkinLibraryService(private val context: Context) : VerseSkinLibraryService {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private val viewModel: AccountsViewModel
+        get() = AccountsViewModel.shared(context as Application)
+
+    private val api = SkinLibraryApi()
+    private val quickLogin = VerseQuickLogin()
+
+    /** 换肤的作用对象：当前选中的账号 */
+    private fun currentAccount(): Account? = viewModel.selectedAccount.value
+
+    override fun currentAccountName(): String? = currentAccount()?.username
+
+    override suspend fun loadPage(page: Int): VerseSkinLibraryPageUi = withContext(Dispatchers.IO) {
+        api.list(origin(), page).fold(
+            onSuccess = { p ->
+                VerseSkinLibraryPageUi(
+                    page = p.page,
+                    total = p.total,
+                    items = p.items.map { it.toUi() }
+                )
+            },
+            onFailure = { VerseSkinLibraryPageUi(page = page, error = it.message ?: "加载失败") }
+        )
+    }
+
+    override suspend fun thumbnail(skin: VerseSkinLibraryItemUi): ImageBitmap? =
+        withContext(Dispatchers.IO) {
+            val texture = RemoteImageLoader.get(skin.url) ?: return@withContext null
+            runCatching {
+                SkinFigureRenderer.renderFigure(texture.asAndroidBitmap(), null, "lib_${skin.id}")
+                    ?.asImageBitmap()
+            }.getOrNull()
+        }
+
+    override fun applySkin(skin: VerseSkinLibraryItemUi, onResult: (Boolean, String?) -> Unit) {
+        val target = currentAccount()
+        if (target == null) {
+            onResult(false, "先在账户页添加一个账号")
+            return
+        }
+        scope.launch {
+            SkinApplier.apply(
+                context = context,
+                manager = VerseApplication.accountManager,
+                account = target,
+                skinUrl = skin.url,
+                model = skin.model
+            ).onSuccess { onResult(true, it) }
+                .onFailure { onResult(false, it.message ?: "切换失败") }
+        }
+    }
+
+    override fun refreshAccounts() {
+        scope.launch { runCatching { viewModel.loadAccounts() } }
+    }
+
+    /** 有外置账号就用它的站点地址；离线 / 微软账号没有站点地址，回落到官方皮肤站 */
+    private fun origin(): String {
+        val verse = currentAccount()?.takeIf {
+            it.type == AccountType.AUTHLIB && !it.serverUrl.isNullOrBlank()
+        }
+        return verse?.serverUrl?.let { quickLogin.originOf(it) }?.takeIf { it.isNotBlank() }
+            ?: VERSE_SKIN_ORIGIN
+    }
+
+    private fun SkinItem.toUi() = VerseSkinLibraryItemUi(
+        id = tid,
+        name = name,
+        model = model,
+        url = url,
+        likes = likes
+    )
+
+    private companion object {
+        /** 没有外置登录账号时的回落站点（与旧页同一常量） */
+        const val VERSE_SKIN_ORIGIN = "https://skin.verselauncher.cn"
+    }
 }
 
 /**

@@ -65,8 +65,8 @@ import kotlinx.coroutines.launch
  * 「账户」路由：共享页 [VerseAccountsPage] + Android 平台覆盖层。
  *
  * 共享页负责轮播卡、添加弹窗（微软 / 离线 / 外置登录 / Verse 快捷登录入口）、删除确认；
- * 平台侧保留：账户详情页（皮肤 / 披风等进阶操作）、微软与 Verse 的内置浏览器授权页、
- * 皮肤库（SkinLibraryScreen）。
+ * 平台侧保留：账户详情页（皮肤 / 披风等进阶操作）、微软与 Verse 的内置浏览器授权页；
+ * 皮肤库页本体也在共享层（`skin_library` 路由渲染 VerseSkinPage）。
  */
 @Composable
 internal fun AccountsRoute(navController: NavHostController) {
@@ -96,15 +96,15 @@ internal fun AccountsRoute(navController: NavHostController) {
         pendingImagePick = null
     }
 
-    // 皮肤库由 Android 自己的页面接管（共享页据此不切内置皮肤库）
+    // 账户详情里导入皮肤 / 披风需要系统图片选择器，只能挂在组合里注册到桥接后由
+    // AndroidAccountDetailService 转发（与 Java 包、反馈截图同一套做法）。
+    // 皮肤库页已收编到共享层（VerseSkinPage），不再经过桥接。
     DisposableEffect(Unit) {
-        AndroidHostPickerBridge.onOpenSkinLibrary = { navController.navigate("skin_library") }
         AndroidHostPickerBridge.pickAccountImage = { mime, callback ->
             pendingImagePick = callback
             imagePicker.launch(mime)
         }
         onDispose {
-            AndroidHostPickerBridge.onOpenSkinLibrary = null
             AndroidHostPickerBridge.pickAccountImage = null
         }
     }
