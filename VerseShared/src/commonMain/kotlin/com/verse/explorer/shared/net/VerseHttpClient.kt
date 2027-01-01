@@ -3,6 +3,7 @@ package com.verse.explorer.shared.net
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.http.ContentType
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.json.Json
 
@@ -17,6 +18,11 @@ internal val verseHttpClient = HttpClient {
     expectSuccess = true
     install(ContentNegotiation) {
         json(verseJson)
+        // 国内镜像（bmclapi 会 302 到自己的文件服务）常把 JSON 以 octet-stream /
+        // text/plain 返回，只登记 application/json 会直接抛
+        // "unacceptable content-type: application/octet-stream"，导致取版本清单失败
+        json(verseJson, ContentType.Application.OctetStream)
+        json(verseJson, ContentType.Text.Plain)
     }
     install(HttpTimeout) {
         connectTimeoutMillis = 15_000

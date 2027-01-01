@@ -51,5 +51,6 @@
 | D-045 | 联机页·陶瓦联机 | `TerracottaContent` + `TerracottaMainSettings`（开关、日志导出、房主/房客教程、EasyTier 官网）+ 用户须知弹窗 | 布局、卡片、文案与教学长文本逐字照搬进共享页；开关/须知持久化、日志分享、通知权限申请由 `AndroidTerracottaService` 转发（同一 `third_party` 偏好键） | 房间创建/加入需要游戏进程 + VPN 授权上下文，仍在游戏内联机菜单 | 启动器侧开关、教程、日志能力零变化；房间流程与迁移前一致（不进启动器页） | 已登记（能力仍在平台侧） | — |
 | D-046 | 联机页·本机局域网IP | 只读列出 IP | 共享页沿用原实现：地址可点击复制并附「点击地址可复制…」提示 | 共享页无平台 Toast | 地址列表与文案一致，仅多了点击复制与一行提示（不删除任何原能力）；iOS 视觉不变（该页迁移前即为共享页） | 新增能力（已登记） | — |
 | D-047 | 联机页·使用说明 | 原版无「使用说明」子页 | 共享页新增常驻子页：有隧道实现时给隧道房主/房客流程，无隧道时给局域网直连流程，底部入口链接随之切换（sculk / EasyTier） | 该页为共享层新增的通用说明页 | 仅新增页面，不影响任何既有联机动作；iOS 走隧道分支，文案与迁移前「使用说明」一致 | 新增能力（已登记） | — |
+| D-048 | 版本清单抓取（真机验证发现） | 安卓用 OkHttp 直接解析，不校验 `Content-Type` | 共享 `verseHttpClient` 的 `ContentNegotiation` 额外登记 `application/octet-stream`、`text/plain` 两种 JSON 转换器 | bmclapi 现在 302 到自家文件服务，响应头是 `application/octet-stream`；Ktor 默认只认 `application/json`，会抛 `Request failed: unacceptable content-type`，叠加手机网络下 Mojang 两源 DNS/超时，导致首屏「取不出版本」 | 三个源任一返回 JSON 即可成功；安卓行为不变（原本就不校验头部，现在只是把容忍度对齐到共享层） | 已消除（两端一致） | iOS 真机实测：修复前 `latestlog.txt` 记录 `unacceptable content-type: application/octet-stream` 与 DNS 失败 |
 
 > 新增条目必须写明"影响范围、用户可见后果、会否在后续阶段消除"，并在阶段 G 逐条复核。
