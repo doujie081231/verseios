@@ -227,6 +227,13 @@ static NSString *verseRendererForVersion(NSString *versionId) {
 
     [self postState:@"preparing" message:@"正在获取版本清单" progress:0];
     AFHTTPSessionManager *manager = [AFHTTPSessionManager manager];
+    // bmclapi 会 302 到自己的文件服务，响应头是 application/octet-stream；
+    // AFJSONResponseSerializer 默认只认 application/json，会报
+    // "Request failed: unacceptable content-type: application/octet-stream"，
+    // 导致首屏取不出版本列表。这里把这两种也当作 JSON 解析。
+    NSSet *extraTypes = [NSSet setWithArray:@[@"application/octet-stream", @"text/plain"]];
+    manager.responseSerializer.acceptableContentTypes =
+        [manager.responseSerializer.acceptableContentTypes setByAddingObjectsFromSet:extraTypes];
     [manager GET:@"https://bmclapi2.bangbang93.com/mc/game/version_manifest_v2.json"
       parameters:nil
          headers:nil
