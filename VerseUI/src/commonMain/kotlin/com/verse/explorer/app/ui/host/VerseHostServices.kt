@@ -804,6 +804,65 @@ object VerseSettingsProvider {
     var service: VerseSettingsService? = null
 }
 
+/** 主题色板项：key 为平台主题键（ColorThemeType.name），colorArgb 用于色块展示 */
+data class VerseThemeOption(
+    val key: String = "",
+    val label: String = "",
+    val colorArgb: Long = 0L
+)
+
+/** 个性化页的展示状态（与安卓 `VersePersonalization` 的取值一一对应） */
+data class VersePersonalizationUi(
+    val colorTheme: String = "",
+    val paletteStyle: String = "",
+    val darkMode: String = "",
+    /** 自定义强调色（ARGB）；null 表示未设置 */
+    val customAccentArgb: Long? = null,
+    /** 背景风格：none / image / video */
+    val backgroundStyle: String = "none",
+    val hasBackgroundImage: Boolean = false,
+    val hasBackgroundVideo: Boolean = false,
+    /** 背景可用（图片/视频文件存在且风格不是 none） */
+    val backgroundValid: Boolean = false,
+    val backgroundOpacity: Int = 100,
+    val backgroundBlur: Int = 0,
+    /** 模糊类型：background（整层模糊）/ foreground（前景毛玻璃） */
+    val backgroundBlurType: String = "background",
+    val videoVolume: Int = 100,
+    val pageAnimStyle: String = "",
+    val pageAnimSpeed: Float = 1f
+)
+
+interface VersePersonalizationService {
+    fun load(): VersePersonalizationUi = VersePersonalizationUi()
+    /** 主题色板（顺序即页面展示顺序，按 4 个一行铺） */
+    fun themeOptions(): List<VerseThemeOption> = emptyList()
+    fun paletteStyles(): List<Pair<String, String>> = emptyList()
+    fun darkModes(): List<Pair<String, String>> = emptyList()
+    fun pageAnimStyles(): List<Pair<String, String>> = emptyList()
+    fun pageAnimSpeeds(): List<Pair<String, String>> = emptyList()
+    fun applyColorTheme(key: String) = Unit
+    fun applyPaletteStyle(key: String) = Unit
+    fun applyDarkMode(key: String) = Unit
+    fun applyCustomAccent(argb: Long) = Unit
+    fun clearCustomAccent() = Unit
+    fun applyPageAnimStyle(key: String) = Unit
+    fun applyPageAnimSpeed(value: Float) = Unit
+    fun setBackgroundStyle(style: String) = Unit
+    /** 导入背景资源：kind = image / video，由平台弹选择器并落盘 */
+    fun importBackground(kind: String, onResult: (Boolean, String?) -> Unit) =
+        onResult(false, "当前平台不支持导入背景")
+    fun setBackgroundOpacity(value: Int) = Unit
+    fun setBackgroundBlur(value: Int) = Unit
+    fun setBackgroundBlurType(value: String) = Unit
+    fun setVideoVolume(value: Int) = Unit
+    fun clearBackground() = Unit
+}
+
+object VersePersonalizationProvider {
+    var service: VersePersonalizationService? = null
+}
+
 /** 联机页平台能力：网络信息 + 多人联机开关 + 日志导出 */
 interface VerseLanService {
     fun localIps(): List<String>

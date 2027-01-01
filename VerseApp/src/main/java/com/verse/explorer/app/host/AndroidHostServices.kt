@@ -26,6 +26,13 @@ import com.verse.explorer.app.ui.host.VerseGameDirUi
 import com.verse.explorer.app.ui.host.VerseSettingsProvider
 import com.verse.explorer.app.ui.host.VerseSettingsService
 import com.verse.explorer.app.ui.host.VerseSettingsUi
+import com.verse.explorer.app.ui.host.VersePersonalizationProvider
+import com.verse.explorer.app.ui.host.VersePersonalizationService
+import com.verse.explorer.app.ui.host.VersePersonalizationUi
+import com.verse.explorer.app.ui.host.VerseThemeOption
+import androidx.compose.ui.graphics.toArgb
+import com.verse.explorer.app.data.VersePersonalization
+import com.verse.explorer.app.ui.theme.VerseColors
 import com.verse.explorer.app.ui.host.VerseHorizonProvider
 import com.verse.explorer.app.ui.host.VerseHorizonService
 import com.verse.explorer.app.ui.host.VerseInstalledVersionProvider
@@ -149,6 +156,7 @@ internal fun installAndroidHostServices(context: Context) {
     VerseJavaProvider.service = AndroidJavaService(appContext)
     VerseFeedbackProvider.service = AndroidFeedbackService(appContext)
     VerseSettingsProvider.service = AndroidSettingsService(appContext)
+    VersePersonalizationProvider.service = AndroidPersonalizationService(appContext)
     installRemoteImageLoader(appContext)
 }
 
@@ -208,6 +216,9 @@ internal object AndroidHostPickerBridge {
 
     /** 设置页导入渲染器插件（APK 安装器）：把结果 (是否已开始安装, 提示) 交回 */
     var pickRendererPlugin: (((Boolean, String?) -> Unit) -> Unit)? = null
+
+    /** 个性化页导入背景：kind = image / video，把选中的 Uri 交回（null = 取消） */
+    var pickBackground: ((String, (Uri?) -> Unit) -> Unit)? = null
 
     /** 存档导入：壳弹系统选择器 */
     var onPickWorldFile: ((String, (Uri?) -> Unit) -> Unit)? = null
@@ -2157,6 +2168,142 @@ internal class AndroidSettingsService(private val context: Context) : VerseSetti
 
     override fun openJavaSettings() {
         AndroidHostPickerBridge.openJavaSettings?.invoke()
+    }
+}
+
+/**
+ * 个性化页的安卓实现：主题 / 明暗 / 背景全部读写 [VersePersonalization]，
+ * 背景图片与视频的导入交给界面层注册的系统选择器（[AndroidHostPickerBridge.pickBackground]）。
+ */
+internal class AndroidPersonalizationService(private val context: Context) : VersePersonalizationService {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private fun argbOf(color: androidx.compose.ui.graphics.Color): Long =
+        (color.toArgb().toLong() and 0xFFFFFFFFL)
+
+    override fun load(): VersePersonalizationUi = VersePersonalizationUi(
+        colorTheme = VersePersonalization.colorTheme,
+        paletteStyle = VersePersonalization.paletteStyle,
+        darkMode = VersePersonalization.darkMode,
+        customAccentArgb = VerseColors.customAccent?.let { argbOf(it) },
+        backgroundStyle = VersePersonalization.backgroundStyle,
+        hasBackgroundImage = VersePersonalization.backgroundImagePath != null,
+        hasBackgroundVideo = VersePersonalization.backgroundVideoPath != null,
+        backgroundValid = VersePersonalization.backgroundValid,
+        backgroundOpacity = VersePersonalization.backgroundOpacity,
+        backgroundBlur = VersePersonalization.backgroundBlur,
+        backgroundBlurType = VersePersonalization.backgroundBlurType,
+        videoVolume = VersePersonalization.videoVolume,
+        pageAnimStyle = VersePersonalization.pageAnimStyle,
+        pageAnimSpeed = VersePersonalization.pageAnimSpeed
+    )
+
+    override fun themeOptions(): List<VerseThemeOption> {
+        // 顺序与安卓原版色板一致：黑白 + 动态/自定义，再是七套命名色板
+        val labels = listOf(
+            com.verse.explorer.app.ui.theme.ColorThemeType.DARK to "深色",
+            com.verse.explorer.app.ui.theme.ColorThemeType.LIGHT to "浅色",
+            com.verse.explorer.app.ui.theme.ColorThemeType.DYNAMIC to "动态取色",
+            com.verse.explorer.app.ui.theme.ColorThemeType.CUSTOM to "自定义取色",
+            com.verse.explorer.app.ui.theme.ColorThemeType.EMBERMIRE to "烬火",
+            com.verse.explorer.app.ui.theme.ColorThemeType.VELVET_ROSE to "绯玫",
+            com.verse.explorer.app.ui.theme.ColorThemeType.MISTWAVE to "雾波",
+            com.verse.explorer.app.ui.theme.ColorThemeType.GLACIER to "冰川",
+            com.verse.explorer.app.ui.theme.ColorThemeType.VERDANT_FIELD to "翠野",
+            com.verse.explorer.app.ui.theme.ColorThemeType.URBAN_ASH to "都市灰",
+            com.verse.explorer.app.ui.theme.ColorThemeType.VERDANT_DAWN to "翠晨"
+        )
+        return labels.map { (type, label) ->
+            val color = when (type) {
+                com.verse.explorer.app.ui.theme.ColorThemeType.DARK -> VerseColors.PcTextPrimary
+                com.verse.explorer.app.ui.theme.ColorThemeType.LIGHT -> VerseColors.PcBgPrimary
+                com.verse.explorer.app.ui.theme.ColorThemeType.DYNAMIC -> VerseColors.PcAccent
+                com.verse.explorer.app.ui.theme.ColorThemeType.CUSTOM ->
+                    androidx.compose.ui.graphics.Color(VersePersonalization.themeCustomColor)
+                else -> com.verse.explorer.app.ui.theme.paletteSwatch(type)
+            }
+            VerseThemeOption(key = type.name, label = label, colorArgb = argbOf(color))
+        }
+    }
+
+    override fun paletteStyles(): List<Pair<String, String>> =
+        com.materialkolor.PaletteStyle.entries.map {
+            it.name to com.verse.explorer.app.ui.theme.paletteStyleLabel(it)
+        }
+
+    override fun darkModes(): List<Pair<String, String>> = listOf(
+        com.verse.explorer.app.ui.theme.DarkMode.FOLLOW_SYSTEM.name to "跟随系统",
+        com.verse.explorer.app.ui.theme.DarkMode.ENABLE.name to "深色",
+        com.verse.explorer.app.ui.theme.DarkMode.DISABLE.name to "浅色"
+    )
+
+    override fun pageAnimStyles(): List<Pair<String, String>> =
+        com.verse.explorer.app.ui.PageAnimOptions
+
+    override fun pageAnimSpeeds(): List<Pair<String, String>> =
+        com.verse.explorer.app.ui.PageAnimSpeedOptions
+
+    override fun applyColorTheme(key: String) = VersePersonalization.applyColorTheme(key)
+
+    override fun applyPaletteStyle(key: String) = VersePersonalization.applyPaletteStyle(key)
+
+    override fun applyDarkMode(key: String) = VersePersonalization.applyDarkMode(key)
+
+    override fun applyCustomAccent(argb: Long) {
+        // 自定义主题：写入种子色驱动配色方案；黑白主题：直接覆盖强调色（与原版一致）
+        if (VersePersonalization.colorTheme ==
+            com.verse.explorer.app.ui.theme.ColorThemeType.CUSTOM.name
+        ) {
+            VersePersonalization.applyThemeCustomColor(argb.toInt())
+        }
+        VerseColors.customAccent = androidx.compose.ui.graphics.Color(argb)
+        SettingsRepository.setThemeAccent(String.format("%08X", argb.toInt()))
+    }
+
+    override fun clearCustomAccent() {
+        VerseColors.customAccent = null
+        SettingsRepository.setThemeAccent("")
+    }
+
+    override fun applyPageAnimStyle(key: String) = VersePersonalization.applyPageAnimStyle(key)
+
+    override fun applyPageAnimSpeed(value: Float) = VersePersonalization.applyPageAnimSpeed(value)
+
+    override fun setBackgroundStyle(style: String) = VersePersonalization.setStyle(style)
+
+    override fun importBackground(kind: String, onResult: (Boolean, String?) -> Unit) {
+        val picker = AndroidHostPickerBridge.pickBackground
+        if (picker == null) {
+            onResult(false, "当前界面暂不支持选择文件")
+            return
+        }
+        picker(kind) { uri ->
+            if (uri == null) {
+                onResult(false, "已取消")
+            } else {
+                scope.launch {
+                    val ok = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                        if (kind == "video") VersePersonalization.importVideo(context, uri)
+                        else VersePersonalization.importImage(context, uri)
+                    }
+                    onResult(ok, if (ok) null else "导入失败")
+                }
+            }
+        }
+    }
+
+    override fun setBackgroundOpacity(value: Int) = VersePersonalization.setOpacity(value)
+
+    override fun setBackgroundBlur(value: Int) = VersePersonalization.applyBackgroundBlur(value)
+
+    override fun setBackgroundBlurType(value: String) = VersePersonalization.applyBackgroundBlurType(value)
+
+    override fun setVideoVolume(value: Int) = VersePersonalization.applyVideoVolume(value)
+
+    override fun clearBackground() {
+        VersePersonalization.clear(context, "image")
+        VersePersonalization.clear(context, "video")
     }
 }
 

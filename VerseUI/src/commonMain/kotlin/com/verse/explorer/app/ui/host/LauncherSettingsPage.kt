@@ -53,7 +53,7 @@ import com.verse.explorer.app.ui.components.PcTextInputRow
 import com.verse.explorer.app.ui.theme.VerseColors
 
 /** 已迁移到共享层的子页标题（按左栏顺序；未迁移的子页暂不出现在共享页里） */
-private val launcherSettingsPages = listOf("启动设置")
+private val launcherSettingsPages = listOf("启动设置", "个性化")
 
 /**
  * 启动器设置页（安卓原版 6 个子页中的「启动设置」已迁移）：
@@ -120,6 +120,7 @@ fun VerseLauncherSettingsPage(
                 0 -> launchSettingsItems(service, draft, rendererOptions, ::update) {
                     rendererOptions = service?.rendererOptions().orEmpty()
                 }
+                else -> personalizationItems(VersePersonalizationProvider.service)
             }
             item { Spacer(Modifier.height(16.dp)) }
         }
@@ -570,6 +571,541 @@ private fun GameDirSection(service: VerseSettingsService?) {
             )
         }
     }
+}
+
+/**
+ * 「个性化」子页：主题外观 / 界面效果 / 主页布局 / 背景设置。
+ * 取值与操作全部来自 [VersePersonalizationProvider]；未接入的平台只显示空状态。
+ */
+private fun androidx.compose.foundation.lazy.LazyListScope.personalizationItems(
+    service: VersePersonalizationService?
+) {
+    item {
+        var state by remember(service) { mutableStateOf(service?.load() ?: VersePersonalizationUi()) }
+        var showPicker by remember { mutableStateOf(false) }
+
+        fun apply(transform: (VersePersonalizationUi) -> VersePersonalizationUi) {
+            state = transform(state)
+        }
+
+        val themeOptions = remember(service) { service?.themeOptions().orEmpty() }
+        val customThemeKey = themeOptions.firstOrNull { it.key.endsWith("CUSTOM") }?.key.orEmpty()
+        val darkKey = themeOptions.firstOrNull { it.key.endsWith("DARK") }?.key.orEmpty()
+        val lightKey = themeOptions.firstOrNull { it.key.endsWith("LIGHT") }?.key.orEmpty()
+
+        PcCard(title = "主题外观") {
+            Text(
+                "主题颜色",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                color = VerseColors.PcTextSecondary
+            )
+            Spacer(Modifier.height(8.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                themeOptions.chunked(4).forEach { row ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        row.forEach { option ->
+                            ThemeColorOption(
+                                label = option.label,
+                                color = Color(option.colorArgb),
+                                selected = state.colorTheme == option.key,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                service?.applyColorTheme(option.key)
+                                apply { it.copy(colorTheme = option.key) }
+                                if (option.key == customThemeKey) showPicker = true
+                            }
+                        }
+                        // 末行不足 4 个时补空位，保持色块等宽
+                        repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            }
+
+            if (state.colorTheme == customThemeKey && customThemeKey.isNotBlank()) {
+                Spacer(Modifier.height(10.dp))
+                PcDropdownRow(
+                    "配色风格",
+                    state.paletteStyle,
+                    service?.paletteStyles().orEmpty()
+                ) { key ->
+                    service?.applyPaletteStyle(key)
+                    apply { it.copy(paletteStyle = key) }
+                }
+            }
+
+            // 黑白主题下保留「自定义强调色」覆盖（与原版一致）
+            if (state.colorTheme == darkKey || state.colorTheme == lightKey) {
+                Spacer(Modifier.height(10.dp))
+                PcButton(
+                    text = "自定义强调色",
+                    onClick = { showPicker = true },
+                    variant = PcButtonVariant.OUTLINE
+                )
+                if (state.customAccentArgb != null) {
+                    Spacer(Modifier.height(10.dp))
+                    PcButton(
+                        text = "恢复默认强调色",
+                        onClick = {
+                            service?.clearCustomAccent()
+                            apply { it.copy(customAccentArgb = null) }
+                        },
+                        variant = PcButtonVariant.OUTLINE
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+            PcDropdownRow(
+                "主题明暗",
+                state.darkMode,
+                service?.darkModes().orEmpty()
+            ) { key ->
+                service?.applyDarkMode(key)
+                apply { it.copy(darkMode = key) }
+            }
+        }
+
+        if (showPicker) {
+            ColorPickerDialog(
+                initialArgb = state.customAccentArgb ?: 0xFF7C4DFF,
+                onDismiss = { showPicker = false },
+                onConfirm = { argb ->
+                    service?.applyCustomAccent(argb)
+                    apply { it.copy(customAccentArgb = argb) }
+                    showPicker = false
+                }
+            )
+        }
+    }
+
+    item {
+        var state by remember { mutableStateOf(VersePersonalizationProvider.service?.load() ?: VersePersonalizationUi()) }
+        val service = VersePersonalizationProvider.service
+        PcCard(title = "界面效果") {
+            com.verse.explorer.app.ui.components.ProgressStylePicker()
+            PcDropdownRow(
+                "页面切换动画",
+                state.pageAnimStyle,
+                service?.pageAnimStyles().orEmpty()
+            ) { key ->
+                service?.applyPageAnimStyle(key)
+                state = state.copy(pageAnimStyle = key)
+            }
+            val speedOptions = service?.pageAnimSpeeds().orEmpty()
+            PcDropdownRow(
+                "页面切换速度",
+                state.pageAnimSpeed.toString().substringBefore(".0"),
+                speedOptions
+            ) { key ->
+                key.toFloatOrNull()?.let { v ->
+                    service?.applyPageAnimSpeed(v)
+                    state = state.copy(pageAnimSpeed = v)
+                }
+            }
+            Text(
+                "顶部导航：固定停靠在右上角，选中项显示名称。下载已并入「资源」，" +
+                    "左侧分类切换版本 / 整合包 / 模组 / 材质包 / 光影。",
+                fontSize = 11.sp,
+                color = VerseColors.PcTextMuted
+            )
+        }
+    }
+
+    item {
+        PcCard(title = "主页布局") {
+            Text(
+                "主页卡片支持长按拖动与缩放，位置会自动保存；排乱了可以在这里恢复默认布局",
+                fontSize = 12.sp,
+                color = VerseColors.PcTextMuted
+            )
+            Spacer(Modifier.height(10.dp))
+            var resetTip by remember { mutableStateOf<String?>(null) }
+            PcButton(
+                text = "重置主页布局",
+                onClick = {
+                    com.verse.explorer.app.ui.home.HomeGridStore.requestReset()
+                    resetTip = "主页布局已重置为默认"
+                },
+                variant = PcButtonVariant.OUTLINE
+            )
+            resetTip?.let {
+                Spacer(Modifier.height(6.dp))
+                Text(it, fontSize = 11.sp, color = VerseColors.PcGreen)
+            }
+        }
+    }
+
+    item {
+        val service = VersePersonalizationProvider.service
+        var state by remember(service) { mutableStateOf(service?.load() ?: VersePersonalizationUi()) }
+        var tip by remember { mutableStateOf<String?>(null) }
+
+        PcCard(title = "背景设置") {
+            Text(
+                "背景风格",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                color = VerseColors.PcTextSecondary
+            )
+            Spacer(Modifier.height(8.dp))
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                BackgroundStyleOption("无背景", state.backgroundStyle == "none") {
+                    service?.setBackgroundStyle("none")
+                    state = state.copy(backgroundStyle = "none", backgroundValid = false)
+                }
+                BackgroundStyleOption("图片背景", state.backgroundStyle == "image") {
+                    if (!state.hasBackgroundImage) {
+                        service?.importBackground("image") { ok, msg ->
+                            tip = if (ok) "背景图片已导入" else (msg ?: "背景图片导入失败")
+                            state = service.load()
+                        }
+                    } else {
+                        service?.setBackgroundStyle("image")
+                        state = state.copy(backgroundStyle = "image", backgroundValid = true)
+                    }
+                }
+                BackgroundStyleOption("视频背景", state.backgroundStyle == "video") {
+                    if (!state.hasBackgroundVideo) {
+                        service?.importBackground("video") { ok, msg ->
+                            tip = if (ok) "背景视频已导入" else (msg ?: "背景视频导入失败")
+                            state = service.load()
+                        }
+                    } else {
+                        service?.setBackgroundStyle("video")
+                        state = state.copy(backgroundStyle = "video", backgroundValid = true)
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                PcButton(
+                    text = "导入图片",
+                    onClick = {
+                        service?.importBackground("image") { ok, msg ->
+                            tip = if (ok) "背景图片已导入" else (msg ?: "背景图片导入失败")
+                            state = service.load()
+                        }
+                    },
+                    variant = PcButtonVariant.OUTLINE,
+                    modifier = Modifier.weight(1f)
+                )
+                PcButton(
+                    text = "导入视频",
+                    onClick = {
+                        service?.importBackground("video") { ok, msg ->
+                            tip = if (ok) "背景视频已导入" else (msg ?: "背景视频导入失败")
+                            state = service.load()
+                        }
+                    },
+                    variant = PcButtonVariant.OUTLINE,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            tip?.let {
+                Spacer(Modifier.height(8.dp))
+                Text(it, fontSize = 11.sp, color = VerseColors.PcTextSecondary)
+            }
+
+            Spacer(Modifier.height(12.dp))
+            PercentSlider(
+                label = "背景透明度",
+                value = state.backgroundOpacity,
+                enabled = true
+            ) { v ->
+                service?.setBackgroundOpacity(v)
+                state = state.copy(backgroundOpacity = v)
+            }
+
+            PercentSlider(
+                label = "背景模糊",
+                value = state.backgroundBlur,
+                max = 40,
+                suffix = "Dp",
+                enabled = state.backgroundValid
+            ) { v ->
+                service?.setBackgroundBlur(v)
+                state = state.copy(backgroundBlur = v)
+            }
+
+            Column(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                Text(
+                    "模糊类型",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = VerseColors.PcTextSecondary
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    PcButton(
+                        text = "背景模糊",
+                        onClick = {
+                            service?.setBackgroundBlurType("background")
+                            state = state.copy(backgroundBlurType = "background")
+                        },
+                        variant = if (state.backgroundBlurType == "background") PcButtonVariant.PRIMARY
+                        else PcButtonVariant.SECONDARY,
+                        enabled = state.backgroundValid,
+                        modifier = Modifier.weight(1f)
+                    )
+                    PcButton(
+                        text = "前景毛玻璃",
+                        onClick = {
+                            service?.setBackgroundBlurType("foreground")
+                            state = state.copy(backgroundBlurType = "foreground")
+                        },
+                        variant = if (state.backgroundBlurType == "foreground") PcButtonVariant.PRIMARY
+                        else PcButtonVariant.SECONDARY,
+                        enabled = state.backgroundValid,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            if (state.backgroundStyle == "video") {
+                PercentSlider(
+                    label = "视频音量",
+                    value = state.videoVolume,
+                    enabled = true
+                ) { v ->
+                    service?.setVideoVolume(v)
+                    state = state.copy(videoVolume = v)
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+            PcButton(
+                text = "移除背景",
+                onClick = {
+                    service?.clearBackground()
+                    state = service?.load() ?: state
+                },
+                variant = PcButtonVariant.OUTLINE
+            )
+        }
+    }
+}
+
+/** 百分比 / 数值滑杆（左标签 + 右数值 + 0/上限刻度） */
+@Composable
+private fun PercentSlider(
+    label: String,
+    value: Int,
+    enabled: Boolean,
+    min: Int = 0,
+    max: Int = 100,
+    suffix: String = "%",
+    onChange: (Int) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(label, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = VerseColors.PcTextSecondary)
+            Text(
+                "$value$suffix",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = VerseColors.PcAccent
+            )
+        }
+        androidx.compose.material3.Slider(
+            value = value.toFloat(),
+            onValueChange = { onChange(it.toInt()) },
+            valueRange = min.toFloat()..max.toFloat(),
+            enabled = enabled,
+            colors = androidx.compose.material3.SliderDefaults.colors(
+                thumbColor = VerseColors.PcAccent,
+                activeTrackColor = VerseColors.PcAccent,
+                inactiveTrackColor = VerseColors.PcBgTertiary,
+                disabledThumbColor = VerseColors.PcTextMuted,
+                disabledActiveTrackColor = VerseColors.PcTextMuted
+            )
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text("$min$suffix", fontSize = 11.sp, color = VerseColors.PcTextMuted)
+            Text("$max$suffix", fontSize = 11.sp, color = VerseColors.PcTextMuted)
+        }
+    }
+}
+
+/** 主题色块：色点在左、名称在下，选中项加描边（与原版一致） */
+@Composable
+private fun ThemeColorOption(
+    label: String,
+    color: Color,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = if (selected) VerseColors.PcAccent.copy(alpha = 0.08f) else VerseColors.PcBgTertiary,
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            if (selected) VerseColors.PcAccent else VerseColors.PcBorder
+        ),
+        modifier = modifier.clickable { onClick() }
+    ) {
+        Column(
+            modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(18.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(color)
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                label,
+                fontSize = 11.sp,
+                color = if (selected) VerseColors.PcAccent else VerseColors.PcTextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+/** 背景风格选项行：右侧选中标记 */
+@Composable
+private fun BackgroundStyleOption(label: String, selected: Boolean, onClick: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = if (selected) VerseColors.PcAccent.copy(alpha = 0.08f) else VerseColors.PcBgTertiary,
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            if (selected) VerseColors.PcAccent else VerseColors.PcBorder
+        ),
+        modifier = Modifier.fillMaxWidth().clickable { onClick() }
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                label,
+                fontSize = 13.sp,
+                color = if (selected) VerseColors.PcAccent else VerseColors.PcTextPrimary,
+                modifier = Modifier.weight(1f)
+            )
+            if (selected) {
+                Text("已选择", fontSize = 11.sp, color = VerseColors.PcAccent)
+            }
+        }
+    }
+}
+
+/**
+ * 自定义强调色取色器（共享实现）：色相 + 饱和度 + 明度三条滑杆加实时预览。
+ * 安卓原版用的是 Pojav 自带的取色面板，外观不同但结果一致（见差异表）。
+ */
+@Composable
+private fun ColorPickerDialog(
+    initialArgb: Long,
+    onDismiss: () -> Unit,
+    onConfirm: (Long) -> Unit
+) {
+    val initial = remember(initialArgb) { hsvOf(initialArgb) }
+    var hue by remember { mutableStateOf(initial[0]) }
+    var saturation by remember { mutableStateOf(initial[1]) }
+    var brightness by remember { mutableStateOf(initial[2]) }
+
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        Surface(shape = RoundedCornerShape(14.dp), color = VerseColors.PcBgCard) {
+            Column(modifier = Modifier.padding(20.dp)) {
+                Text("自定义强调色", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = VerseColors.PcTextPrimary)
+                Spacer(Modifier.height(12.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(40.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(hsvToArgb(hue, saturation, brightness)))
+                )
+                Spacer(Modifier.height(12.dp))
+                androidx.compose.material3.Slider(value = hue, onValueChange = { hue = it }, valueRange = 0f..360f)
+                androidx.compose.material3.Slider(value = saturation, onValueChange = { saturation = it }, valueRange = 0f..1f)
+                androidx.compose.material3.Slider(value = brightness, onValueChange = { brightness = it }, valueRange = 0f..1f)
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    PcButton(
+                        text = "取消",
+                        onClick = onDismiss,
+                        variant = PcButtonVariant.OUTLINE,
+                        modifier = Modifier.weight(1f)
+                    )
+                    PcButton(
+                        text = "确定",
+                        onClick = { onConfirm(hsvToArgb(hue, saturation, brightness)) },
+                        variant = PcButtonVariant.PRIMARY,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** ARGB → [h(0..360), s(0..1), v(0..1)] */
+private fun hsvOf(argb: Long): FloatArray {
+    val a = (argb shr 24 and 0xFF) / 255f
+    if (a == 0f) return floatArrayOf(0f, 0f, 1f)
+    val r = (argb shr 16 and 0xFF) / 255f
+    val g = (argb shr 8 and 0xFF) / 255f
+    val b = (argb and 0xFF) / 255f
+    val max = maxOf(r, g, b)
+    val min = minOf(r, g, b)
+    val delta = max - min
+    val h = when {
+        delta == 0f -> 0f
+        max == r -> 60f * (((g - b) / delta) % 6f)
+        max == g -> 60f * (((b - r) / delta) + 2f)
+        else -> 60f * (((r - g) / delta) + 4f)
+    }
+    return floatArrayOf(if (h < 0) h + 360f else h, if (max == 0f) 0f else delta / max, max)
+}
+
+/** HSV → ARGB（不透明） */
+private fun hsvToArgb(h: Float, s: Float, v: Float): Long {
+    val c = v * s
+    val x = c * (1 - kotlin.math.abs(((h / 60f) % 2f) - 1))
+    val m = v - c
+    val (r1, g1, b1) = when {
+        h < 60f -> Triple(c, x, 0f)
+        h < 120f -> Triple(x, c, 0f)
+        h < 180f -> Triple(0f, c, x)
+        h < 240f -> Triple(0f, x, c)
+        h < 300f -> Triple(x, 0f, c)
+        else -> Triple(c, 0f, x)
+    }
+    val r = ((r1 + m) * 255).toInt().coerceIn(0, 255)
+    val g = ((g1 + m) * 255).toInt().coerceIn(0, 255)
+    val b = ((b1 + m) * 255).toInt().coerceIn(0, 255)
+    return (0xFFL shl 24) or (r.toLong() shl 16) or (g.toLong() shl 8) or b.toLong()
 }
 
 /** 数字输入框（宽/高），与原版一致只收数字键盘 */
