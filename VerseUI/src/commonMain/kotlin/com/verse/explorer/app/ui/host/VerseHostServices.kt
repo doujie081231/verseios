@@ -890,6 +890,69 @@ object VerseControlLayoutsProvider {
     var service: VerseControlLayoutsService? = null
 }
 
+/** 控制设置（鼠标/手势/陀螺仪/菜单/物品栏/手柄/控制面板）的全部字段 */
+data class VerseControlSettingsUi(
+    // 鼠标
+    val mouseMoveMode: Int = 0,
+    val mouseSensitivity: Int = 100,
+    val mouseSensitivityCursor: Int = 100,
+    val mouseSize: Int = 12,
+    val mouseOffsetX: Int = 0,
+    val mouseOffsetY: Int = 0,
+    val physicalMouseMode: Boolean = false,
+    val mouseLongPressDelay: Int = 300,
+    // 手势
+    val disableGesture: Boolean = false,
+    val disableBEGesture: Boolean = false,
+    val gestureMode: Int = 0,
+    val disableLeftTouch: Boolean = false,
+    val gestureControl: Boolean = false,
+    val gestureTapAction: Int = 0,
+    val gestureLongPressAction: Int = 0,
+    val gestureLongPressDelay: Int = 300,
+    // 陀螺仪
+    val enableGyroscope: Boolean = false,
+    val invertGyroscope: Boolean = false,
+    val gyroscopeSensitivity: Int = 50,
+    val gyroscopeSampleRate: Int = 20,
+    val gyroscopeSmoothing: Boolean = true,
+    val gyroscopeSmoothingWindow: Int = 5,
+    // 显示与菜单
+    val showMenuBall: Boolean = false,
+    val menuBallOpacity: Int = 100,
+    val lockMenuView: Boolean = false,
+    val hideMenuView: Boolean = false,
+    val showMemory: Boolean = false,
+    val showLog: Boolean = false,
+    val autoShowLog: Boolean = false,
+    val disableSoftKeyAdjust: Boolean = false,
+    val performanceMode: Boolean = false,
+    /** 物品栏判定方式：auto（跟随游戏 GUI 缩放）/ custom（自定义尺寸） */
+    val itemBarRule: String = "auto",
+    val itemBarWidth: Int = 0,
+    val itemBarHeight: Int = 0,
+    val itemBarDoubleTap: Boolean = true,
+    val itemBarLongPress: Boolean = true,
+    val cursorOffset: Int = 0,
+    // 手柄
+    val gamepadInputMode: String = "MAPPED",
+    val gamepadDeadzone: Int = 10,
+    // 控制面板
+    val autoFit: Boolean = true,
+    val autoFitDist: Int = 2,
+    /** 「长按丢弃」说明文案里插值的延迟（毫秒） */
+    val itemBarLongPressDelay: Int = 300
+)
+
+interface VerseControlSettingsService {
+    fun load(): VerseControlSettingsUi = VerseControlSettingsUi()
+    fun save(settings: VerseControlSettingsUi) = Unit
+}
+
+object VerseControlSettingsProvider {
+    var service: VerseControlSettingsService? = null
+}
+
 /** 联机页平台能力：网络信息 + 多人联机开关 + 日志导出 */
 interface VerseLanService {
     fun localIps(): List<String>

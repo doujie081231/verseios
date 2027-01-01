@@ -33,6 +33,9 @@ import com.verse.explorer.app.ui.host.VerseThemeOption
 import com.verse.explorer.app.ui.host.VerseControlLayoutUi
 import com.verse.explorer.app.ui.host.VerseControlLayoutsProvider
 import com.verse.explorer.app.ui.host.VerseControlLayoutsService
+import com.verse.explorer.app.ui.host.VerseControlSettingsProvider
+import com.verse.explorer.app.ui.host.VerseControlSettingsService
+import com.verse.explorer.app.ui.host.VerseControlSettingsUi
 import androidx.compose.ui.graphics.toArgb
 import com.verse.explorer.app.data.VersePersonalization
 import com.verse.explorer.app.ui.theme.VerseColors
@@ -161,6 +164,7 @@ internal fun installAndroidHostServices(context: Context) {
     VerseSettingsProvider.service = AndroidSettingsService(appContext)
     VersePersonalizationProvider.service = AndroidPersonalizationService(appContext)
     VerseControlLayoutsProvider.service = AndroidControlLayoutsService(appContext)
+    VerseControlSettingsProvider.service = AndroidControlSettingsService(appContext)
     installRemoteImageLoader(appContext)
 }
 
@@ -2311,6 +2315,229 @@ internal class AndroidPersonalizationService(private val context: Context) : Ver
     override fun clearBackground() {
         VersePersonalization.clear(context, "image")
         VersePersonalization.clear(context, "video")
+    }
+}
+
+/**
+ * 控制设置的安卓实现：全部字段读写 [com.tungsten.fcl.setting.MenuSetting]（与游戏内控制面板共用
+ * 同一份 menu_setting.json），陀螺仪相关项同时同步到 [LauncherPreferences]，物品栏改动后
+ * 通知 `HotbarOverlayView` 重新测量。
+ */
+internal class AndroidControlSettingsService(private val context: Context) : VerseControlSettingsService {
+
+    private val menu = com.tungsten.fcl.setting.MenuSetting
+
+    private fun launcherPrefs() =
+        context.getSharedPreferences("launcher", Context.MODE_PRIVATE)
+
+    override fun load(): VerseControlSettingsUi {
+        net.kdt.pojavlaunch.prefs.LauncherPreferences.init(context)
+        return VerseControlSettingsUi(
+            mouseMoveMode = menu.mouseMoveMode,
+            mouseSensitivity = (menu.mouseSensitivity * 100).toInt(),
+            mouseSensitivityCursor = (menu.mouseSensitivityCursor * 100).toInt(),
+            mouseSize = menu.mouseSize,
+            mouseOffsetX = menu.mouseOffsetX,
+            mouseOffsetY = menu.mouseOffsetY,
+            physicalMouseMode = menu.isPhysicalMouseMode,
+            mouseLongPressDelay = menu.mouseLongPressDelay,
+            disableGesture = menu.isDisableGesture,
+            disableBEGesture = menu.isDisableBEGesture,
+            gestureMode = menu.gestureMode,
+            disableLeftTouch = menu.isDisableLeftTouch,
+            gestureControl = menu.isGestureControl,
+            gestureTapAction = menu.gestureTapMouseAction,
+            gestureLongPressAction = menu.gestureLongPressMouseAction,
+            gestureLongPressDelay = menu.gestureLongPressDelay,
+            enableGyroscope = menu.isEnableGyroscope,
+            invertGyroscope = menu.isInvertGyroscope,
+            gyroscopeSensitivity = menu.gyroscopeSensitivity.coerceIn(0, 100),
+            gyroscopeSampleRate = menu.gyroscopeSampleRate,
+            gyroscopeSmoothing = menu.isGyroscopeSmoothing,
+            gyroscopeSmoothingWindow = menu.gyroscopeSmoothingWindow,
+            showMenuBall = menu.showMenuBall,
+            menuBallOpacity = menu.menuBallOpacity,
+            lockMenuView = menu.isLockMenuView,
+            hideMenuView = menu.isHideMenuView,
+            showMemory = menu.isShowMemory,
+            showLog = menu.isShowLog,
+            autoShowLog = menu.isAutoShowLog,
+            disableSoftKeyAdjust = menu.isDisableSoftKeyAdjust,
+            performanceMode = menu.isPerformanceMode,
+            itemBarRule = if (menu.itemBarRule == menu.ITEM_BAR_RULE_CUSTOM) "custom" else "auto",
+            itemBarWidth = menu.itemBarWidth,
+            itemBarHeight = menu.itemBarHeight,
+            itemBarDoubleTap = menu.itemBarDoubleTap,
+            itemBarLongPress = menu.itemBarLongPress,
+            cursorOffset = menu.cursorOffset.toInt(),
+            gamepadInputMode = launcherPrefs().getString("gamepad_input_mode", "MAPPED") ?: "MAPPED",
+            gamepadDeadzone = (menu.gamepadDeadzone * 100).toInt(),
+            autoFit = menu.isAutoFit,
+            autoFitDist = menu.autoFitDist,
+            itemBarLongPressDelay = menu.itemBarLongPressDelay
+        )
+    }
+
+    override fun save(settings: VerseControlSettingsUi) {
+        val cur = load()
+
+        fun persist(key: String) = menu.notifyChange(key)
+
+        if (settings.mouseMoveMode != cur.mouseMoveMode) {
+            menu.mouseMoveMode = settings.mouseMoveMode; persist(com.tungsten.fcl.setting.MenuSetting.Key.MOUSE_MOVE_MODE)
+        }
+        if (settings.mouseSensitivity != cur.mouseSensitivity) {
+            menu.mouseSensitivity = settings.mouseSensitivity / 100.0; persist(com.tungsten.fcl.setting.MenuSetting.Key.MOUSE_SENSITIVITY)
+        }
+        if (settings.mouseSensitivityCursor != cur.mouseSensitivityCursor) {
+            menu.mouseSensitivityCursor = settings.mouseSensitivityCursor / 100.0
+            persist(com.tungsten.fcl.setting.MenuSetting.Key.MOUSE_SENSITIVITY_CURSOR)
+        }
+        if (settings.mouseSize != cur.mouseSize) {
+            menu.mouseSize = settings.mouseSize; persist(com.tungsten.fcl.setting.MenuSetting.Key.MOUSE_SIZE)
+        }
+        if (settings.mouseOffsetX != cur.mouseOffsetX) {
+            menu.mouseOffsetX = settings.mouseOffsetX; persist(com.tungsten.fcl.setting.MenuSetting.Key.MOUSE_OFFSET_X)
+        }
+        if (settings.mouseOffsetY != cur.mouseOffsetY) {
+            menu.mouseOffsetY = settings.mouseOffsetY; persist(com.tungsten.fcl.setting.MenuSetting.Key.MOUSE_OFFSET_Y)
+        }
+        if (settings.physicalMouseMode != cur.physicalMouseMode) {
+            menu.isPhysicalMouseMode = settings.physicalMouseMode; persist(com.tungsten.fcl.setting.MenuSetting.Key.PHYSICAL_MOUSE_MODE)
+        }
+        if (settings.mouseLongPressDelay != cur.mouseLongPressDelay) {
+            menu.mouseLongPressDelay = settings.mouseLongPressDelay; persist(com.tungsten.fcl.setting.MenuSetting.Key.MOUSE_LONG_PRESS_DELAY)
+        }
+        if (settings.disableGesture != cur.disableGesture) {
+            menu.isDisableGesture = settings.disableGesture; persist(com.tungsten.fcl.setting.MenuSetting.Key.DISABLE_GESTURE)
+        }
+        if (settings.disableBEGesture != cur.disableBEGesture) {
+            menu.isDisableBEGesture = settings.disableBEGesture; persist(com.tungsten.fcl.setting.MenuSetting.Key.DISABLE_BE_GESTURE)
+        }
+        if (settings.gestureMode != cur.gestureMode) {
+            menu.gestureMode = settings.gestureMode; persist(com.tungsten.fcl.setting.MenuSetting.Key.GESTURE_MODE)
+        }
+        if (settings.disableLeftTouch != cur.disableLeftTouch) {
+            menu.isDisableLeftTouch = settings.disableLeftTouch; persist(com.tungsten.fcl.setting.MenuSetting.Key.DISABLE_LEFT_TOUCH)
+        }
+        if (settings.gestureControl != cur.gestureControl) {
+            menu.isGestureControl = settings.gestureControl; persist(com.tungsten.fcl.setting.MenuSetting.Key.GESTURE_CONTROL)
+        }
+        if (settings.gestureTapAction != cur.gestureTapAction) {
+            menu.gestureTapMouseAction = settings.gestureTapAction
+            persist(com.tungsten.fcl.setting.MenuSetting.Key.GESTURE_TAP_MOUSE_ACTION)
+        }
+        if (settings.gestureLongPressAction != cur.gestureLongPressAction) {
+            menu.gestureLongPressMouseAction = settings.gestureLongPressAction
+            persist(com.tungsten.fcl.setting.MenuSetting.Key.GESTURE_LONG_PRESS_MOUSE_ACTION)
+        }
+        if (settings.gestureLongPressDelay != cur.gestureLongPressDelay) {
+            menu.gestureLongPressDelay = settings.gestureLongPressDelay
+            persist(com.tungsten.fcl.setting.MenuSetting.Key.GESTURE_LONG_PRESS_DELAY)
+        }
+        if (settings.enableGyroscope != cur.enableGyroscope) {
+            menu.isEnableGyroscope = settings.enableGyroscope; persist(com.tungsten.fcl.setting.MenuSetting.Key.ENABLE_GYROSCOPE)
+        }
+        if (settings.invertGyroscope != cur.invertGyroscope) {
+            menu.isInvertGyroscope = settings.invertGyroscope; persist(com.tungsten.fcl.setting.MenuSetting.Key.INVERT_GYROSCOPE)
+            runCatching {
+                net.kdt.pojavlaunch.prefs.LauncherPreferences.PREF_GYRO_INVERT_X = settings.invertGyroscope
+                net.kdt.pojavlaunch.prefs.LauncherPreferences.PREF_GYRO_INVERT_Y = settings.invertGyroscope
+            }
+        }
+        if (settings.gyroscopeSensitivity != cur.gyroscopeSensitivity) {
+            menu.gyroscopeSensitivity = settings.gyroscopeSensitivity
+            persist(com.tungsten.fcl.setting.MenuSetting.Key.GYROSCOPE_SENSITIVITY)
+            runCatching {
+                net.kdt.pojavlaunch.prefs.LauncherPreferences.PREF_GYRO_SENSITIVITY = menu.gyroFactor()
+            }
+        }
+        if (settings.gyroscopeSampleRate != cur.gyroscopeSampleRate) {
+            menu.gyroscopeSampleRate = settings.gyroscopeSampleRate
+            persist(com.tungsten.fcl.setting.MenuSetting.Key.GYROSCOPE_SAMPLE_RATE)
+            runCatching {
+                net.kdt.pojavlaunch.prefs.LauncherPreferences.PREF_GYRO_SAMPLE_RATE = settings.gyroscopeSampleRate
+            }
+        }
+        if (settings.gyroscopeSmoothing != cur.gyroscopeSmoothing) {
+            menu.isGyroscopeSmoothing = settings.gyroscopeSmoothing
+            persist(com.tungsten.fcl.setting.MenuSetting.Key.GYROSCOPE_SMOOTHING)
+            runCatching {
+                net.kdt.pojavlaunch.prefs.LauncherPreferences.PREF_GYRO_SMOOTHING = settings.gyroscopeSmoothing
+            }
+        }
+        if (settings.gyroscopeSmoothingWindow != cur.gyroscopeSmoothingWindow) {
+            menu.gyroscopeSmoothingWindow = settings.gyroscopeSmoothingWindow
+            persist(com.tungsten.fcl.setting.MenuSetting.Key.GYROSCOPE_SMOOTHING_WINDOW)
+            runCatching {
+                net.kdt.pojavlaunch.prefs.LauncherPreferences.PREF_GYRO_SMOOTHING_WINDOW =
+                    settings.gyroscopeSmoothingWindow
+            }
+        }
+        if (settings.showMenuBall != cur.showMenuBall) {
+            menu.showMenuBall = settings.showMenuBall; persist(com.tungsten.fcl.setting.MenuSetting.Key.SHOW_MENU_BALL)
+        }
+        if (settings.menuBallOpacity != cur.menuBallOpacity) {
+            menu.menuBallOpacity = settings.menuBallOpacity; persist(com.tungsten.fcl.setting.MenuSetting.Key.MENU_BALL_OPACITY)
+        }
+        if (settings.lockMenuView != cur.lockMenuView) {
+            menu.isLockMenuView = settings.lockMenuView; persist(com.tungsten.fcl.setting.MenuSetting.Key.LOCK_MENU_VIEW)
+        }
+        if (settings.hideMenuView != cur.hideMenuView) {
+            menu.isHideMenuView = settings.hideMenuView; persist(com.tungsten.fcl.setting.MenuSetting.Key.HIDE_MENU_VIEW)
+        }
+        if (settings.showMemory != cur.showMemory) {
+            menu.isShowMemory = settings.showMemory; persist(com.tungsten.fcl.setting.MenuSetting.Key.SHOW_MEMORY)
+        }
+        if (settings.showLog != cur.showLog) {
+            menu.isShowLog = settings.showLog; persist(com.tungsten.fcl.setting.MenuSetting.Key.SHOW_LOG)
+        }
+        if (settings.autoShowLog != cur.autoShowLog) {
+            menu.isAutoShowLog = settings.autoShowLog; persist(com.tungsten.fcl.setting.MenuSetting.Key.AUTO_SHOW_LOG)
+        }
+        if (settings.disableSoftKeyAdjust != cur.disableSoftKeyAdjust) {
+            menu.isDisableSoftKeyAdjust = settings.disableSoftKeyAdjust
+            persist(com.tungsten.fcl.setting.MenuSetting.Key.DISABLE_SOFT_KEY_ADJUST)
+        }
+        if (settings.performanceMode != cur.performanceMode) {
+            menu.isPerformanceMode = settings.performanceMode; persist(com.tungsten.fcl.setting.MenuSetting.Key.PERFORMANCE_MODE)
+        }
+        if (settings.itemBarRule != cur.itemBarRule) {
+            val rule = if (settings.itemBarRule == "custom") menu.ITEM_BAR_RULE_CUSTOM
+            else menu.ITEM_BAR_RULE_AUTO
+            menu.itemBarRule = rule
+            persist(com.tungsten.fcl.setting.MenuSetting.Key.ITEM_BAR_RULE)
+            com.verse.explorer.app.ui.game.HotbarOverlayView.requestFeedback()
+        }
+        if (settings.itemBarWidth != cur.itemBarWidth) {
+            menu.itemBarWidth = settings.itemBarWidth; persist(com.tungsten.fcl.setting.MenuSetting.Key.ITEM_BAR_WIDTH)
+            com.verse.explorer.app.ui.game.HotbarOverlayView.requestFeedback()
+        }
+        if (settings.itemBarHeight != cur.itemBarHeight) {
+            menu.itemBarHeight = settings.itemBarHeight; persist(com.tungsten.fcl.setting.MenuSetting.Key.ITEM_BAR_HEIGHT)
+            com.verse.explorer.app.ui.game.HotbarOverlayView.requestFeedback()
+        }
+        if (settings.itemBarDoubleTap != cur.itemBarDoubleTap) {
+            menu.itemBarDoubleTap = settings.itemBarDoubleTap; persist(com.tungsten.fcl.setting.MenuSetting.Key.ITEM_BAR_DOUBLE_TAP)
+        }
+        if (settings.itemBarLongPress != cur.itemBarLongPress) {
+            menu.itemBarLongPress = settings.itemBarLongPress; persist(com.tungsten.fcl.setting.MenuSetting.Key.ITEM_BAR_LONG_PRESS)
+        }
+        if (settings.cursorOffset != cur.cursorOffset) {
+            menu.cursorOffset = settings.cursorOffset.toDouble(); persist(com.tungsten.fcl.setting.MenuSetting.Key.CURSOR_OFFSET)
+        }
+        if (settings.gamepadInputMode != cur.gamepadInputMode) {
+            launcherPrefs().edit().putString("gamepad_input_mode", settings.gamepadInputMode).apply()
+        }
+        if (settings.gamepadDeadzone != cur.gamepadDeadzone) {
+            menu.gamepadDeadzone = settings.gamepadDeadzone / 100.0; persist(com.tungsten.fcl.setting.MenuSetting.Key.GAMEPAD_DEADZONE)
+        }
+        if (settings.autoFit != cur.autoFit) {
+            menu.isAutoFit = settings.autoFit; persist(com.tungsten.fcl.setting.MenuSetting.Key.AUTO_FIT)
+        }
+        if (settings.autoFitDist != cur.autoFitDist) {
+            menu.autoFitDist = settings.autoFitDist; persist(com.tungsten.fcl.setting.MenuSetting.Key.AUTO_FIT_DIST)
+        }
     }
 }
 

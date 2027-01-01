@@ -47,13 +47,14 @@ import com.verse.explorer.app.ui.components.PcButton
 import com.verse.explorer.app.ui.components.PcButtonVariant
 import com.verse.explorer.app.ui.components.PcCard
 import com.verse.explorer.app.ui.components.PcDropdownRow
+import com.verse.explorer.app.ui.components.PcSliderRow
 import com.verse.explorer.app.ui.components.PcSwitchRow
 import com.verse.explorer.app.ui.components.PcTextInput
 import com.verse.explorer.app.ui.components.PcTextInputRow
 import com.verse.explorer.app.ui.theme.VerseColors
 
 /** 已迁移到共享层的子页标题（按左栏顺序；未迁移的子页暂不出现在共享页里） */
-private val launcherSettingsPages = listOf("启动设置", "个性化", "触控布局")
+private val launcherSettingsPages = listOf("启动设置", "个性化", "触控布局", "控制设置")
 
 /**
  * 启动器设置页（安卓原版 6 个子页中的「启动设置」已迁移）：
@@ -67,7 +68,9 @@ fun VerseLauncherSettingsPage(
     onBack: () -> Unit = {},
     modifier: Modifier = Modifier,
     /** 布局仓库（远端市场）暂由平台提供；共享层只负责本地布局管理 */
-    repoContent: (@Composable () -> Unit)? = null
+    repoContent: (@Composable () -> Unit)? = null,
+    /** 鼠标指针外形（含自定义图片导入）暂由平台提供 */
+    pointerContent: (@Composable () -> Unit)? = null
 ) {
     val service = VerseSettingsProvider.service
     var page by remember { mutableIntStateOf(0) }
@@ -123,11 +126,14 @@ fun VerseLauncherSettingsPage(
                     rendererOptions = service?.rendererOptions().orEmpty()
                 }
                 1 -> personalizationItems(VersePersonalizationProvider.service)
-                else -> {
+                2 -> {
                     controlLayoutItems()
                     if (repoContent != null) {
                         item { repoContent() }
                     }
+                }
+                else -> {
+                    controlSettingsItems(pointerContent)
                 }
             }
             item { Spacer(Modifier.height(16.dp)) }
@@ -1091,6 +1097,210 @@ private fun androidx.compose.foundation.lazy.LazyListScope.controlLayoutItems() 
                     }
                 }
             )
+        }
+    }
+}
+
+/**
+ * 「控制设置」子页：鼠标 / 指针外形（平台插槽）/ 手势 / 陀螺仪 / 显示与菜单 / 手柄 / 控制面板。
+ * 字段与文案与安卓 `ControlSettingsContent` 逐条对应，全部写入 [VerseControlSettingsProvider]。
+ */
+private fun androidx.compose.foundation.lazy.LazyListScope.controlSettingsItems(
+    pointerContent: (@Composable () -> Unit)?
+) {
+    item {
+        val service = VerseControlSettingsProvider.service
+        var s by remember(service) { mutableStateOf(service?.load() ?: VerseControlSettingsUi()) }
+
+        fun update(transform: (VerseControlSettingsUi) -> VerseControlSettingsUi) {
+            val next = transform(s)
+            s = next
+            service?.save(next)
+        }
+
+        PcCard(title = "鼠标") {
+            PcDropdownRow(
+                "鼠标控制模式",
+                s.mouseMoveMode.toString(),
+                listOf("0" to "点击", "1" to "拖动")
+            ) { v -> update { it.copy(mouseMoveMode = v.toIntOrNull() ?: 0) } }
+            PcSliderRow("鼠标灵敏度", s.mouseSensitivity, 100..1000, suffix = "%") { v ->
+                update { it.copy(mouseSensitivity = v) }
+            }
+            PcSliderRow("鼠标灵敏度（当指针可见时）", s.mouseSensitivityCursor, 100..1000, suffix = "%") { v ->
+                update { it.copy(mouseSensitivityCursor = v) }
+            }
+            PcSliderRow("鼠标尺寸", s.mouseSize, 0..30, suffix = "dp") { v ->
+                update { it.copy(mouseSize = v) }
+            }
+            PcSliderRow("鼠标偏移 X", s.mouseOffsetX, -30..30, suffix = "dp") { v ->
+                update { it.copy(mouseOffsetX = v) }
+            }
+            PcSliderRow("鼠标偏移 Y", s.mouseOffsetY, -30..30, suffix = "dp") { v ->
+                update { it.copy(mouseOffsetY = v) }
+            }
+            PcSwitchRow(
+                "实体鼠标控制",
+                "使用外接鼠标的相对移动控制视角，关闭时由触屏模拟光标",
+                s.physicalMouseMode
+            ) { on -> update { it.copy(physicalMouseMode = on) } }
+            PcSliderRow("鼠标长按延迟", s.mouseLongPressDelay, 100..1000, suffix = "ms") { v ->
+                update { it.copy(mouseLongPressDelay = v) }
+            }
+        }
+
+        pointerContent?.invoke()
+
+        PcCard(title = "手势") {
+            PcSwitchRow("禁用手势", "关闭所有触屏手势操作", s.disableGesture) { on ->
+                update { it.copy(disableGesture = on) }
+            }
+            PcSwitchRow("禁用仿基岩版手势", "关闭仿基岩版的双击/长按等手势", s.disableBEGesture) { on ->
+                update { it.copy(disableBEGesture = on) }
+            }
+            PcDropdownRow(
+                "触控模式",
+                s.gestureMode.toString(),
+                listOf("0" to "建筑模式", "1" to "战斗模式")
+            ) { v -> update { it.copy(gestureMode = v.toIntOrNull() ?: 0) } }
+            PcSwitchRow("禁用左半屏触控", "屏蔽屏幕左半区域的触摸输入", s.disableLeftTouch) { on ->
+                update { it.copy(disableLeftTouch = on) }
+            }
+            PcSwitchRow("手势控制", "开启后点击/长按手势发送下方指定的鼠标按键动作", s.gestureControl) { on ->
+                update { it.copy(gestureControl = on) }
+            }
+            PcDropdownRow(
+                "单击动作",
+                s.gestureTapAction.toString(),
+                listOf("0" to "鼠标右键", "1" to "鼠标左键")
+            ) { v -> update { it.copy(gestureTapAction = v.toIntOrNull() ?: 0) } }
+            PcDropdownRow(
+                "长按动作",
+                s.gestureLongPressAction.toString(),
+                listOf("0" to "鼠标右键", "1" to "鼠标左键")
+            ) { v -> update { it.copy(gestureLongPressAction = v.toIntOrNull() ?: 0) } }
+            PcSliderRow(
+                "手势长按延迟",
+                s.gestureLongPressDelay,
+                100..1000,
+                suffix = "ms",
+                enabled = s.gestureControl
+            ) { v -> update { it.copy(gestureLongPressDelay = v) } }
+        }
+
+        PcCard(title = "陀螺仪") {
+            PcSwitchRow("陀螺仪", "开启后转动设备即可控制视角", s.enableGyroscope) { on ->
+                update { it.copy(enableGyroscope = on) }
+            }
+            PcSwitchRow("反转陀螺仪", "反转陀螺仪的 X / Y 轴方向", s.invertGyroscope) { on ->
+                update { it.copy(invertGyroscope = on) }
+            }
+            PcSliderRow("陀螺仪灵敏度", s.gyroscopeSensitivity, 0..100) { v ->
+                update { it.copy(gyroscopeSensitivity = v) }
+            }
+            PcSliderRow("采样率", s.gyroscopeSampleRate, 5..50, suffix = "ms") { v ->
+                update { it.copy(gyroscopeSampleRate = v) }
+            }
+            PcSwitchRow("平滑陀螺仪数据", "对陀螺仪读数取移动平均，减少抖动", s.gyroscopeSmoothing) { on ->
+                update { it.copy(gyroscopeSmoothing = on) }
+            }
+            PcSliderRow(
+                "平滑窗口",
+                s.gyroscopeSmoothingWindow,
+                2..10,
+                enabled = s.gyroscopeSmoothing
+            ) { v -> update { it.copy(gyroscopeSmoothingWindow = v) } }
+        }
+
+        PcCard(title = "显示与菜单") {
+            PcSwitchRow("显示菜单悬浮球", "用可拖动的应用图标悬浮球打开游戏菜单；启用后停用双指下滑", s.showMenuBall) { on ->
+                update { it.copy(showMenuBall = on) }
+            }
+            PcSliderRow("悬浮球不透明度", s.menuBallOpacity, 20..100, enabled = s.showMenuBall) { v ->
+                update { it.copy(menuBallOpacity = v) }
+            }
+            PcSwitchRow("锁定菜单键", "锁定后菜单键不可拖动", s.lockMenuView) { on ->
+                update { it.copy(lockMenuView = on) }
+            }
+            PcSwitchRow("隐藏菜单键", "隐藏游戏内菜单按键，按音量键唤出", s.hideMenuView) { on ->
+                update { it.copy(hideMenuView = on) }
+            }
+            PcSwitchRow("显示内存", "在游戏内显示内存占用信息", s.showMemory) { on ->
+                update { it.copy(showMemory = on) }
+            }
+            PcSwitchRow("显示日志", "在游戏内显示日志窗口", s.showLog) { on ->
+                update { it.copy(showLog = on) }
+            }
+            PcSwitchRow("自动显示日志", "启动游戏时自动展开日志窗口", s.autoShowLog) { on ->
+                update { it.copy(autoShowLog = on) }
+            }
+            PcSwitchRow("禁用软键盘自适应", "软键盘弹出时不自动调整控件布局", s.disableSoftKeyAdjust) { on ->
+                update { it.copy(disableSoftKeyAdjust = on) }
+            }
+            PcSwitchRow("持续性能模式", "启用系统持续性能模式以稳定帧率", s.performanceMode) { on ->
+                update { it.copy(performanceMode = on) }
+            }
+            PcDropdownRow(
+                "物品栏判定方式",
+                s.itemBarRule,
+                listOf(
+                    "auto" to "自动（跟随游戏 GUI 缩放）",
+                    "custom" to "自定义尺寸"
+                )
+            ) { v -> update { it.copy(itemBarRule = v) } }
+            if (s.itemBarRule == "custom") {
+                PcSliderRow("物品栏缩放 - 宽度", s.itemBarWidth, 0..100, suffix = "%") { v ->
+                    update { it.copy(itemBarWidth = v) }
+                }
+                PcSliderRow("物品栏缩放 - 高度", s.itemBarHeight, 0..100, suffix = "%") { v ->
+                    update { it.copy(itemBarHeight = v) }
+                }
+            }
+            PcSwitchRow("双击交换主副手", "同一格连点两次发送 F，交换主手与副手物品", s.itemBarDoubleTap) { on ->
+                update { it.copy(itemBarDoubleTap = on) }
+            }
+            PcSwitchRow(
+                "长按丢弃",
+                "按住某一格 ${s.itemBarLongPressDelay}ms 发送 Q 丢弃该格物品",
+                s.itemBarLongPress
+            ) { on -> update { it.copy(itemBarLongPress = on) } }
+            Text(
+                "自动模式按游戏 GUI 缩放计算 9 格尺寸，无需手动调；点按即切到该格、左右滑动跟手切格。" +
+                    "自定义模式下两个百分比都为 0 表示关闭该触控层（不拦截自定义布局）",
+                fontSize = 11.sp,
+                color = VerseColors.PcTextMuted
+            )
+            PcSliderRow("光标偏移", s.cursorOffset, -150..150) { v ->
+                update { it.copy(cursorOffset = v) }
+            }
+        }
+
+        PcCard(title = "手柄") {
+            PcDropdownRow(
+                "手柄输入模式",
+                s.gamepadInputMode,
+                listOf(
+                    "SDL_DIRECT" to "SDL 直通",
+                    "MAPPED" to "控制布局映射（预留）"
+                )
+            ) { v -> update { it.copy(gamepadInputMode = v) } }
+            Text(
+                "手柄事件由 SDL 游戏层直通处理；死区随游戏内控制面板同步。",
+                fontSize = 11.sp,
+                color = VerseColors.PcTextMuted
+            )
+            PcSliderRow("手柄死区", s.gamepadDeadzone, 0..100, suffix = "%") { v ->
+                update { it.copy(gamepadDeadzone = v) }
+            }
+        }
+
+        PcCard(title = "控制面板") {
+            PcSwitchRow("自动吸附", "控件边缘自动对齐屏幕与相邻控件", s.autoFit) { on ->
+                update { it.copy(autoFit = on) }
+            }
+            PcSliderRow("自动吸附间距", s.autoFitDist, 0..10, suffix = "dp", enabled = s.autoFit) { v ->
+                update { it.copy(autoFitDist = v) }
+            }
         }
     }
 }
