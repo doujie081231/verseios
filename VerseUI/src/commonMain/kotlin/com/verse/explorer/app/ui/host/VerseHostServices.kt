@@ -953,6 +953,43 @@ object VerseControlSettingsProvider {
     var service: VerseControlSettingsService? = null
 }
 
+/** 手柄单个按键的绑定状态 */
+data class VerseGamepadButtonUi(
+    val keyCode: Int = 0,
+    val label: String = "",
+    /** 已绑定的目标按键名称（可多选） */
+    val targets: List<String> = emptyList()
+)
+
+data class VerseGamepadUi(
+    val enabled: Boolean = false,
+    val profile: String = "",
+    val profiles: List<String> = emptyList(),
+    val defaultProfile: String = "",
+    /** 可绑定的目标键：名称 -> keyCode */
+    val bindableKeys: List<Pair<String, Int>> = emptyList(),
+    /** 按模式（in_game / menu）给出的按键行 */
+    val buttons: Map<String, List<VerseGamepadButtonUi>> = emptyMap()
+)
+
+interface VerseGamepadService {
+    fun load(): VerseGamepadUi = VerseGamepadUi()
+    fun setEnabled(enabled: Boolean) = Unit
+    fun setProfile(name: String) = Unit
+    /** 新建档案，重名等失败返回 false */
+    fun createProfile(name: String): Boolean = false
+    fun deleteProfile(name: String) = Unit
+    /** 切换某按键在指定模式下的目标键（已是目标则移除，与原版一致） */
+    fun toggle(mode: String, buttonKeyCode: Int, targetKeyCode: Int) = Unit
+    fun clear(mode: String, buttonKeyCode: Int) = Unit
+    fun reset(mode: String, buttonKeyCode: Int) = Unit
+    fun resetAll(mode: String) = Unit
+}
+
+object VerseGamepadProvider {
+    var service: VerseGamepadService? = null
+}
+
 /** 联机页平台能力：网络信息 + 多人联机开关 + 日志导出 */
 interface VerseLanService {
     fun localIps(): List<String>

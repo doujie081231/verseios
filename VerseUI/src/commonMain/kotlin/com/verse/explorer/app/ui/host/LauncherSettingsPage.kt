@@ -15,13 +15,19 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
@@ -37,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -54,7 +61,8 @@ import com.verse.explorer.app.ui.components.PcTextInputRow
 import com.verse.explorer.app.ui.theme.VerseColors
 
 /** 已迁移到共享层的子页标题（按左栏顺序；未迁移的子页暂不出现在共享页里） */
-private val launcherSettingsPages = listOf("启动设置", "个性化", "触控布局", "控制设置")
+private val launcherSettingsPages =
+    listOf("启动设置", "个性化", "触控布局", "控制设置", "手柄设置")
 
 /**
  * 启动器设置页（安卓原版 6 个子页中的「启动设置」已迁移）：
@@ -132,9 +140,10 @@ fun VerseLauncherSettingsPage(
                         item { repoContent() }
                     }
                 }
-                else -> {
+                3 -> {
                     controlSettingsItems(pointerContent)
                 }
+                else -> gamepadItems()
             }
             item { Spacer(Modifier.height(16.dp)) }
         }
@@ -1301,6 +1310,368 @@ private fun androidx.compose.foundation.lazy.LazyListScope.controlSettingsItems(
             PcSliderRow("自动吸附间距", s.autoFitDist, 0..10, suffix = "dp", enabled = s.autoFit) { v ->
                 update { it.copy(autoFitDist = v) }
             }
+        }
+    }
+}
+
+/**
+ * 「手柄设置」子页：总开关 / 映射档案（切换·新建·删除）/ 游戏内·菜单内两套映射表 /
+ * 每个按键的绑定与恢复默认。数据来自 [VerseGamepadProvider]。
+ */
+private fun androidx.compose.foundation.lazy.LazyListScope.gamepadItems() {
+    item {
+        val service = VerseGamepadProvider.service
+        var state by remember(service) { mutableStateOf(service?.load() ?: VerseGamepadUi()) }
+        var mode by remember { mutableStateOf("in_game") }
+        var picking by remember { mutableStateOf<VerseGamepadButtonUi?>(null) }
+        var showSwitch by remember { mutableStateOf(false) }
+        var showCreate by remember { mutableStateOf(false) }
+        var tip by remember { mutableStateOf<String?>(null) }
+
+        fun reload() {
+            state = service?.load() ?: state
+        }
+
+        PcCard(title = "手柄控制") {
+            PcSwitchRow("手柄控制", "开启后手柄按键按下方映射表下发到游戏", state.enabled) { on ->
+                service?.setEnabled(on)
+                state = state.copy(enabled = on)
+            }
+        }
+
+        PcCard(title = "映射配置档案") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("当前档案", fontSize = 13.sp, color = VerseColors.PcTextMuted)
+                Spacer(Modifier.width(10.dp))
+                Surface(shape = RoundedCornerShape(12.dp), color = VerseColors.PcBgTertiary) {
+                    Text(
+                        state.profile,
+                        fontSize = 12.sp,
+                        color = VerseColors.PcTextPrimary,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                PcButton(text = "切换", onClick = { showSwitch = true }, variant = PcButtonVariant.OUTLINE)
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PcButton(
+                    text = "新建档案",
+                    onClick = { showCreate = true },
+                    variant = PcButtonVariant.SECONDARY
+                )
+                PcButton(
+                    text = "删除档案",
+                    onClick = {
+                        service?.deleteProfile(state.profile)
+                        reload()
+                        tip = "已删除档案「${state.profile}」"
+                    },
+                    variant = PcButtonVariant.DANGER,
+                    enabled = state.profile.isNotBlank() && state.profile != state.defaultProfile
+                )
+            }
+            tip?.let {
+                Spacer(Modifier.height(8.dp))
+                Text(it, fontSize = 11.sp, color = VerseColors.PcTextSecondary)
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ModeTab("游戏内", mode == "in_game") { mode = "in_game" }
+            ModeTab("菜单内", mode == "menu") { mode = "menu" }
+        }
+        Spacer(Modifier.height(10.dp))
+
+        androidx.compose.foundation.layout.Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .alpha(if (state.enabled) 1f else 0.45f),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            val rows = state.buttons[mode].orEmpty()
+            if (rows.isEmpty()) {
+                Text("当前平台未提供手柄映射", fontSize = 12.sp, color = VerseColors.PcTextMuted)
+            }
+            rows.forEach { button ->
+                GamepadBindingRow(
+                    button = button,
+                    enabled = state.enabled,
+                    onPick = { picking = button },
+                    onReset = {
+                        service?.reset(mode, button.keyCode)
+                        reload()
+                    }
+                )
+            }
+            Spacer(Modifier.height(2.dp))
+            PcButton(
+                text = "恢复默认绑定",
+                onClick = {
+                    service?.resetAll(mode)
+                    reload()
+                },
+                variant = PcButtonVariant.OUTLINE,
+                enabled = state.enabled,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        if (showSwitch) {
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { showSwitch = false },
+                containerColor = VerseColors.PcBgSecondary,
+                titleContentColor = VerseColors.PcTextPrimary,
+                title = { Text("选择映射配置档案", fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
+                text = {
+                    Column {
+                        state.profiles.forEach { name ->
+                            val active = name == state.profile
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        service?.setProfile(name)
+                                        reload()
+                                        showSwitch = false
+                                    }
+                                    .padding(vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    name,
+                                    fontSize = 13.sp,
+                                    color = if (active) VerseColors.PcAccent else VerseColors.PcTextPrimary,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (active) Text("当前", fontSize = 11.sp, color = VerseColors.PcAccent)
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(onClick = { showSwitch = false }) {
+                        Text("取消", color = VerseColors.PcTextSecondary)
+                    }
+                }
+            )
+        }
+
+        if (showCreate) {
+            var name by remember { mutableStateOf("") }
+            var error by remember { mutableStateOf<String?>(null) }
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { showCreate = false },
+                containerColor = VerseColors.PcBgSecondary,
+                titleContentColor = VerseColors.PcTextPrimary,
+                title = { Text("新建映射配置档案", fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
+                text = {
+                    Column {
+                        PcTextInput(
+                            value = name,
+                            onValueChange = {
+                                name = it
+                                error = null
+                            },
+                            placeholder = "档案名称",
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        error?.let {
+                            Spacer(Modifier.height(6.dp))
+                            Text(it, fontSize = 11.sp, color = VerseColors.PcRed)
+                        }
+                    }
+                },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(onClick = {
+                        val trimmed = name.trim()
+                        if (trimmed.isEmpty()) {
+                            error = "档案名称不能为空"
+                            return@TextButton
+                        }
+                        val ok = service?.createProfile(trimmed) ?: false
+                        if (ok) {
+                            reload()
+                            showCreate = false
+                        } else {
+                            error = "创建失败：名称可能已存在"
+                        }
+                    }) { Text("创建", color = VerseColors.PcAccent) }
+                },
+                dismissButton = {
+                    androidx.compose.material3.TextButton(onClick = { showCreate = false }) {
+                        Text("取消", color = VerseColors.PcTextSecondary)
+                    }
+                }
+            )
+        }
+
+        picking?.let { button ->
+            // 勾选状态直接来自当前绑定（reload 后即时反映），避免与本地副本不同步
+            val currentTargets = state.buttons[mode]
+                ?.firstOrNull { it.keyCode == button.keyCode }
+                ?.targets
+                .orEmpty()
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { picking = null },
+                containerColor = VerseColors.PcBgSecondary,
+                titleContentColor = VerseColors.PcTextPrimary,
+                title = { Text("为「${button.label}」绑定按键", fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
+                text = {
+                    androidx.compose.foundation.layout.Column(
+                        modifier = Modifier
+                            .heightIn(max = 320.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        KeyPickItem("清空绑定", selected = false) {
+                            service?.clear(mode, button.keyCode)
+                            reload()
+                        }
+                        state.bindableKeys.forEach { (name, code) ->
+                            KeyPickItem(name, selected = currentTargets.contains(name)) {
+                                service?.toggle(mode, button.keyCode, code)
+                                reload()
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(onClick = { picking = null }) {
+                        Text("完成", color = VerseColors.PcAccent)
+                    }
+                }
+            )
+        }
+    }
+}
+
+/** 页签：游戏内 / 菜单内 */
+@Composable
+private fun ModeTab(text: String, selected: Boolean, onClick: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) VerseColors.PcAccent.copy(alpha = 0.12f) else VerseColors.PcBgCard,
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            if (selected) VerseColors.PcAccent else VerseColors.PcBorder
+        ),
+        modifier = Modifier.clickable { onClick() }
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (selected) {
+                androidx.compose.material3.Icon(
+                    androidx.compose.material.icons.Icons.Filled.Check,
+                    null,
+                    Modifier.size(16.dp),
+                    VerseColors.PcAccent
+                )
+                Spacer(Modifier.width(6.dp))
+            }
+            Text(
+                text = text,
+                fontSize = 13.sp,
+                fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                color = if (selected) VerseColors.PcAccent else VerseColors.PcTextMuted
+            )
+        }
+    }
+}
+
+/** 单个手柄按键的绑定行 */
+@Composable
+private fun GamepadBindingRow(
+    button: VerseGamepadButtonUi,
+    enabled: Boolean,
+    onPick: () -> Unit,
+    onReset: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = VerseColors.PcBgCard,
+        border = androidx.compose.foundation.BorderStroke(1.dp, VerseColors.PcBorder)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(enabled = enabled) { onPick() }
+                .padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(androidx.compose.foundation.shape.CircleShape)
+                    .background(VerseColors.PcAccent.copy(alpha = 0.85f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(button.label, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            }
+            Spacer(Modifier.width(14.dp))
+            Text("已绑定:", fontSize = 13.sp, color = VerseColors.PcTextMuted)
+            Spacer(Modifier.width(8.dp))
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = if (button.targets.isNotEmpty()) VerseColors.PcAccent.copy(alpha = 0.18f)
+                else VerseColors.PcBgTertiary
+            ) {
+                Text(
+                    text = if (button.targets.isNotEmpty()) button.targets.joinToString(" · ") else "未绑定",
+                    fontSize = 12.sp,
+                    color = if (button.targets.isNotEmpty()) VerseColors.PcAccent else VerseColors.PcTextMuted,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 3.dp)
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            androidx.compose.material3.IconButton(onClick = onReset, enabled = enabled) {
+                androidx.compose.material3.Icon(
+                    androidx.compose.material.icons.Icons.Outlined.Refresh,
+                    "恢复默认绑定",
+                    Modifier.size(20.dp),
+                    VerseColors.PcTextSecondary
+                )
+            }
+            androidx.compose.material3.IconButton(onClick = onPick, enabled = enabled) {
+                androidx.compose.material3.Icon(
+                    androidx.compose.material.icons.Icons.Outlined.ChevronRight,
+                    "选择按键",
+                    Modifier.size(20.dp),
+                    VerseColors.PcTextSecondary
+                )
+            }
+        }
+    }
+}
+
+/** 目标键勾选项 */
+@Composable
+private fun KeyPickItem(name: String, selected: Boolean, onPick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onPick() }
+            .padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            name,
+            fontSize = 13.sp,
+            color = if (selected) VerseColors.PcAccent else VerseColors.PcTextPrimary,
+            modifier = Modifier.weight(1f)
+        )
+        if (selected) {
+            androidx.compose.material3.Icon(
+                androidx.compose.material.icons.Icons.Filled.Check,
+                null,
+                Modifier.size(16.dp),
+                VerseColors.PcAccent
+            )
         }
     }
 }

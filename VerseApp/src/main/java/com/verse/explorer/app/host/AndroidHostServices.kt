@@ -36,6 +36,11 @@ import com.verse.explorer.app.ui.host.VerseControlLayoutsService
 import com.verse.explorer.app.ui.host.VerseControlSettingsProvider
 import com.verse.explorer.app.ui.host.VerseControlSettingsService
 import com.verse.explorer.app.ui.host.VerseControlSettingsUi
+import com.verse.explorer.app.ui.host.VerseGamepadButtonUi
+import com.verse.explorer.app.ui.host.VerseGamepadProvider
+import com.verse.explorer.app.ui.host.VerseGamepadService
+import com.verse.explorer.app.ui.host.VerseGamepadUi
+import com.verse.explorer.core.data.GamepadBindingsRepository
 import androidx.compose.ui.graphics.toArgb
 import com.verse.explorer.app.data.VersePersonalization
 import com.verse.explorer.app.ui.theme.VerseColors
@@ -165,6 +170,7 @@ internal fun installAndroidHostServices(context: Context) {
     VersePersonalizationProvider.service = AndroidPersonalizationService(appContext)
     VerseControlLayoutsProvider.service = AndroidControlLayoutsService(appContext)
     VerseControlSettingsProvider.service = AndroidControlSettingsService(appContext)
+    VerseGamepadProvider.service = AndroidGamepadService(appContext)
     installRemoteImageLoader(appContext)
 }
 
@@ -2539,6 +2545,62 @@ internal class AndroidControlSettingsService(private val context: Context) : Ver
             menu.autoFitDist = settings.autoFitDist; persist(com.tungsten.fcl.setting.MenuSetting.Key.AUTO_FIT_DIST)
         }
     }
+}
+
+/**
+ * 手柄设置页的安卓实现：映射档案与按键绑定都在 [GamepadBindingsRepository] 里，
+ * 「游戏内 / 菜单内」两套映射通过 [GamepadBindingsRepository.Mode] 区分。
+ */
+internal class AndroidGamepadService(private val context: Context) : VerseGamepadService {
+
+    private fun modeOf(mode: String): GamepadBindingsRepository.Mode =
+        if (mode == "menu") GamepadBindingsRepository.Mode.MENU else GamepadBindingsRepository.Mode.IN_GAME
+
+    override fun load(): VerseGamepadUi {
+        fun rows(mode: GamepadBindingsRepository.Mode) = GamepadBindingsRepository.buttons.map { button ->
+            val targets = GamepadBindingsRepository.get(context, mode, button.keyCode)
+            VerseGamepadButtonUi(
+                keyCode = button.keyCode,
+                label = button.label,
+                targets = targets.map { GamepadBindingsRepository.targetLabel(it) }
+            )
+        }
+        return VerseGamepadUi(
+            enabled = GamepadBindingsRepository.isEnabled(context),
+            profile = GamepadBindingsRepository.currentProfile(context),
+            profiles = GamepadBindingsRepository.profiles(context),
+            defaultProfile = GamepadBindingsRepository.DEFAULT_PROFILE,
+            bindableKeys = GamepadBindingsRepository.bindableKeys,
+            buttons = mapOf(
+                "in_game" to rows(GamepadBindingsRepository.Mode.IN_GAME),
+                "menu" to rows(GamepadBindingsRepository.Mode.MENU)
+            )
+        )
+    }
+
+    override fun setEnabled(enabled: Boolean) =
+        GamepadBindingsRepository.setEnabled(context, enabled)
+
+    override fun setProfile(name: String) =
+        GamepadBindingsRepository.setCurrentProfile(context, name)
+
+    override fun createProfile(name: String): Boolean =
+        GamepadBindingsRepository.createProfile(context, name)
+
+    override fun deleteProfile(name: String) =
+        GamepadBindingsRepository.deleteProfile(context, name)
+
+    override fun toggle(mode: String, buttonKeyCode: Int, targetKeyCode: Int) =
+        GamepadBindingsRepository.toggle(context, modeOf(mode), buttonKeyCode, targetKeyCode)
+
+    override fun clear(mode: String, buttonKeyCode: Int) =
+        GamepadBindingsRepository.reset(context, modeOf(mode), buttonKeyCode)
+
+    override fun reset(mode: String, buttonKeyCode: Int) =
+        GamepadBindingsRepository.reset(context, modeOf(mode), buttonKeyCode)
+
+    override fun resetAll(mode: String) =
+        GamepadBindingsRepository.resetAll(context, modeOf(mode))
 }
 
 /**
