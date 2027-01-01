@@ -14,6 +14,7 @@ import sys
 SETUP = "crates/horizon-client/src/android_setup.rs"
 
 WIT_EL = "third_party/winit/src/platform_impl/ios/event_loop.rs"
+WIT_WIN = "third_party/winit/src/platform_impl/ios/window.rs"
 
 # 首次准备流程要补的两个平台无关入口（iOS 走 C FFI，Android 走 JNI）
 IOS_SETUP_ENTRY = '''/// iOS 入口：在后台线程跑首次准备（与 nativeStart 等价），重复调用无副作用。
@@ -220,6 +221,32 @@ PATCHES = [
         };
         unreachable!()''',
      "嵌入式分支：只驱动 CFRunLoop，生命周期事件交给宿主异步补发"),
+    # 场景化 App（iOS 13+，新版 SDK 强制 UIScene）里，initWithFrame 出来的 UIWindow
+    # 没有 windowScene，layer 不受场景管理，Metal 表面创建时会 SIGSEGV。
+    # 这里在窗口创建后把它挂到当前活跃的 UIWindowScene 上。
+    (WIT_WIN,
+     r'''        let this: Retained<Self> = unsafe { msg_send_id![mtm.alloc(), initWithFrame: frame] };''',
+     r'''        let this: Retained<Self> = unsafe { msg_send_id![mtm.alloc(), initWithFrame: frame] };
+
+        // 宿主是场景化 App：把窗口挂到活跃的 UIWindowScene 上（外接屏/多任务取第一个）
+        unsafe {
+            let app: *mut AnyObject = msg_send![UIApplication::class(), sharedApplication];
+            if !app.is_null() {
+                let scenes: *mut AnyObject = msg_send![app, connectedScenes];
+                let all: *mut AnyObject = msg_send![scenes, allObjects];
+                let count: usize = msg_send![all, count];
+                for i in 0..count {
+                    let scene: *mut AnyObject = msg_send![all, objectAtIndex: i];
+                    let is_scene: bool =
+                        msg_send![scene, isKindOfClass: objc2_ui_kit::UIWindowScene::class()];
+                    if is_scene {
+                        let _: () = msg_send![&*this, setWindowScene: scene];
+                        break;
+                    }
+                }
+            }
+        }''',
+     "把 winit 创建的 UIWindow 关联到宿主 App 的 UIWindowScene"),
 ]
 
 
