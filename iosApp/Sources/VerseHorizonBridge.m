@@ -67,6 +67,37 @@ static NSString *const kDerivedUrl = @"https://verselauncher.cn/download/horizon
     return [root stringByAppendingPathComponent:@"horizon"];
 }
 
+/// 把随包内置的 horizon-derived.zip 铺到 home 下；返回 YES 表示本地已有可直接用的包。
+- (BOOL)ensureBundledDerivedPack:(NSString *)home {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *dest = [home stringByAppendingPathComponent:@"horizon-derived.zip"];
+    // 已存在且大小与内置一致就复用；残缺包要先删，否则引擎每次解包都会报缺文件
+    NSNumber *bundledSize = nil;
+    NSString *bundled = [NSBundle.mainBundle pathForResource:@"horizon-derived" ofType:@"zip" inDirectory:@"horizon"];
+    if (bundled == nil) {
+        bundled = [NSBundle.mainBundle pathForResource:@"horizon-derived" ofType:@"zip"];
+    }
+    if (bundled == nil) {
+        return [fm fileExistsAtPath:dest];
+    }
+    bundledSize = [fm attributesOfItemAtPath:bundled error:nil][NSFileSize];
+    NSDictionary *existing = [fm attributesOfItemAtPath:dest error:nil];
+    if (existing != nil && [existing[NSFileSize] isEqualToNumber:bundledSize]) {
+        return YES;
+    }
+    if (existing != nil) {
+        [fm removeItemAtPath:dest error:nil];
+    }
+    NSError *error = nil;
+    BOOL ok = [fm copyItemAtPath:bundled toPath:dest error:&error];
+    if (!ok) {
+        NSLog(@"[Horizon] 内置派生包拷贝失败: %@", error.localizedDescription);
+        return NO;
+    }
+    NSLog(@"[Horizon] 已铺好内置派生包 %@ (%@ B)", dest, bundledSize);
+    return YES;
+}
+
 - (void)handleRequest:(NSNotification *)notification {
     NSDictionary *info = notification.userInfo ?: @{};
     NSString *action = info[@"action"];
@@ -101,8 +132,12 @@ static NSString *const kDerivedUrl = @"https://verselauncher.cn/download/horizon
                                 withIntermediateDirectories:YES
                                                  attributes:nil
                                                       error:nil];
-        NSLog(@"[Horizon] 开始准备 home=%@ pack=%@", home, url);
-        horizon_ios_prepare(home.fileSystemRepresentation, url.UTF8String);
+        // 派生包优先用随包内置那份（与安卓 assets/horizon 一致）：
+        // 官网直连在国内经常只下到几百 KB 就停住，且 Rust 侧没有超时，会一直卡在「解包派生数据」。
+        BOOL local = [self ensureBundledDerivedPack:home];
+        NSLog(@"[Horizon] 开始准备 home=%@ pack=%@", home, local ? @"(随包内置)" : url);
+        // 本地已有 zip 时传空串，让引擎只认 home/horizon-derived.zip，不再联网
+        horizon_ios_prepare(home.fileSystemRepresentation, local ? "" : url.UTF8String);
     } else if ([action isEqualToString:@"horizon.start"]) {
         NSString *home = info[@"home"];
         if (![home isKindOfClass:NSString.class] || home.length == 0) {
@@ -115,35 +150,21 @@ static NSString *const kDerivedUrl = @"https://verselauncher.cn/download/horizon
     }
 }
 
-/// 先铺一块宿主层，再进游戏循环：Horizon 自己会创建/接管窗口并绘制画面
+/// 直接在主线程进入游戏循环：winit 已被补丁改成「嵌入式」，
+/// 会自己创建游戏窗口并发 Resumed，这里不需要再铺一层黑底宿主 VC（会盖住游戏画面）。
 - (void)presentAndStart:(NSString *)home {
     [NSFileManager.defaultManager createDirectoryAtPath:home
                             withIntermediateDirectories:YES
                                              attributes:nil
                                                   error:nil];
-    UIWindow *window = UIApplication.sharedApplication.windows.firstObject;
-    UIViewController *root = window.rootViewController;
-    if (root == nil) {
-        NSLog(@"[Horizon] 没有可用的 rootViewController，无法启动");
+    NSString *engine = [NSString stringWithUTF8String:horizon_ios_version()];
+    if (engine.length == 0) {
+        NSLog(@"[Horizon] 引擎未链接");
         return;
     }
-    UIViewController *host = [UIViewController new];
-    host.view.backgroundColor = UIColor.blackColor;
-    host.modalPresentationStyle = UIModalPresentationFullScreen;
-    [root presentViewController:host animated:YES completion:^{
-        // 让宿主先上屏一帧再进游戏循环，避免黑屏瞬间被后续绘制打断
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{
-            NSLog(@"[Horizon] 进入游戏循环 home=%@", home);
-            NSString *engine = [NSString stringWithUTF8String:horizon_ios_version()];
-            if (engine.length == 0) {
-                NSLog(@"[Horizon] 引擎未链接");
-                return;
-            }
-            int code = horizon_ios_start(home.fileSystemRepresentation);
-            NSLog(@"[Horizon] 游戏循环结束 code=%d", code);
-        });
-    }];
+    NSLog(@"[Horizon] 进入游戏循环 home=%@", home);
+    int code = horizon_ios_start(home.fileSystemRepresentation);
+    NSLog(@"[Horizon] 游戏循环结束 code=%d", code);
 }
 
 @end

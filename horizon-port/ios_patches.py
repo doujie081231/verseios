@@ -13,6 +13,8 @@ import sys
 
 SETUP = "crates/horizon-client/src/android_setup.rs"
 
+WIT_EL = "third_party/winit/src/platform_impl/ios/event_loop.rs"
+
 # 首次准备流程要补的两个平台无关入口（iOS 走 C FFI，Android 走 JNI）
 IOS_SETUP_ENTRY = '''/// iOS 入口：在后台线程跑首次准备（与 nativeStart 等价），重复调用无副作用。
 pub fn start(home: PathBuf, url: String) {
@@ -166,6 +168,73 @@ PATCHES = [
      "#[unsafe(no_mangle)]\nextern \"system\" fn Java_dev_horizonlab_horizon_SetupActivity_nativeStatus",
      "#[cfg(target_os = \"android\")]\n#[unsafe(no_mangle)]\nextern \"system\" fn Java_dev_horizonlab_horizon_SetupActivity_nativeStatus",
      "JNI 导出仅 Android 编译"),
+    # ---- winit iOS 后端：允许被宿主 App 嵌入 ----
+    # winit 假设自己就是 App 入口（先断言没有任何 UIApplication，再自己调 UIApplicationMain）。
+    # 我们的启动器是 Compose 壳，UIApplicationMain 早就跑过了，原样调用会 panic。
+    (WIT_EL,
+     r"""use objc2::{msg_send_id, ClassType};""",
+     r"""use objc2::{msg_send, msg_send_id, ClassType};""",
+     "嵌入式补丁要用 msg_send! 手动补发 UIKit 通知"),
+    (WIT_EL,
+     r'''        let application: Option<Retained<UIApplication>> =
+            unsafe { msg_send_id![UIApplication::class(), sharedApplication] };
+        assert!(
+            application.is_none(),
+            "\
+                `EventLoop` cannot be `run` after a call to `UIApplicationMain` on iOS\nNote: \
+             `EventLoop::run_app` calls `UIApplicationMain` on iOS",
+        );''',
+     r'''        let application: Option<Retained<UIApplication>> =
+            unsafe { msg_send_id![UIApplication::class(), sharedApplication] };
+        // 嵌入式宿主（Compose 启动器）：本进程已调用过 UIApplicationMain，winit 不能再当 App 入口，
+        // 否则会 panic。这里改成「跳过 UIApplicationMain + 补发生命周期通知 + 嵌套驱动主 run loop」。
+        let embedded = application.is_some();''',
+     "宿主 App 已启动时不再 panic，转为嵌入式运行"),
+    (WIT_EL,
+     r'''        unsafe {
+            UIApplicationMain(
+                *_NSGetArgc(),
+                NonNull::new(*_NSGetArgv()).unwrap(),
+                // We intentionally override neither the application nor the delegate, to allow the
+                // user to do so themselves!
+                None,
+                None,
+            )
+        };
+        unreachable!()''',
+     r'''        if embedded {
+            // 宿主已经启动过：didFinishLaunching / didBecomeActive 早就发完，winit 的观察者收不到，
+            // 手动补发一遍，让它走自己的「建窗口 + Resumed」流程；随后用嵌套 run loop 维持游戏循环。
+            if let Some(app) = application {
+                let center: Retained<NSNotificationCenter> =
+                    unsafe { msg_send_id![NSNotificationCenter::class(), defaultCenter] };
+                for name in [
+                    UIApplicationDidFinishLaunchingNotification,
+                    UIApplicationDidBecomeActiveNotification,
+                ] {
+                    unsafe {
+                        let _: () = msg_send![&center, postNotificationName: name, object: &*app];
+                    }
+                }
+            }
+            extern "C" {
+                fn CFRunLoopRun();
+            }
+            unsafe { CFRunLoopRun() };
+            unreachable!()
+        }
+        unsafe {
+            UIApplicationMain(
+                *_NSGetArgc(),
+                NonNull::new(*_NSGetArgv()).unwrap(),
+                // We intentionally override neither the application nor the delegate, to allow the
+                // user to do so themselves!
+                None,
+                None,
+            )
+        };
+        unreachable!()''',
+     "嵌入式分支：补发 UIKit 生命周期通知并用 CFRunLoopRun 维持游戏循环"),
 ]
 
 
