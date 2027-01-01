@@ -166,9 +166,17 @@ static void verseInspectAndRaiseWindows(NSString *tag) {
             home = [self defaultHome];
         }
         [NSUserDefaults.standardUserDefaults setObject:home forKey:kHomeKey];
-        dispatch_async(dispatch_get_main_queue(), ^{
+        // 关键：不能把 horizon_ios_start 放进 dispatch 主队列的 block 里执行。
+        // 主队列在「正在跑该队列的一个 block」期间不会再次被抽取，而 horizon_ios_start
+        // 进去就再也不返回（内部是嵌套的 CFRunLoopRun），于是我们后面补发的生命周期通知
+        // 永远排不出去 —— winit 停在 Launching 状态，既没有窗口也没有渲染，界面表现为冻结。
+        // 改成让主 run loop 自己来执行这个 block（runloop 的 blocks 阶段，不在 dispatch 抽取中），
+        // 之后的嵌套 CFRunLoopRun 才能正常把主队列里的通知块抽出来。
+        NSLog(@"[Horizon] 调度进入游戏循环（CFRunLoopPerformBlock）home=%@", home);
+        CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{
             [self presentAndStart:home];
         });
+        CFRunLoopWakeUp(CFRunLoopGetMain());
     }
 }
 
@@ -185,6 +193,18 @@ static void verseInspectAndRaiseWindows(NSString *tag) {
         return;
     }
     NSLog(@"[Horizon] 进入游戏循环 home=%@", home);
+    // 每秒打一次心跳：能打出 tick 就说明主 run loop 还在正常迭代（嵌套 CFRunLoopRun 没把
+    // 主队列/定时器饿死）。同时每秒尝试把 winit 窗口提到最前，防止它建出来后仍是隐藏的。
+    __block NSUInteger tick = 0;
+    NSTimer *heartbeat = [NSTimer timerWithTimeInterval:1.0
+                                                repeats:YES
+                                                  block:^(NSTimer *timer) {
+        tick += 1;
+        if (tick <= 12 || tick % 15 == 0) {
+            verseInspectAndRaiseWindows([NSString stringWithFormat:@"tick %lu", (unsigned long)tick]);
+        }
+    }];
+    [NSRunLoop.mainRunLoop addTimer:heartbeat forMode:NSRunLoopCommonModes];
     // 宿主 App 的 didFinishLaunching / didBecomeActive 早已发过，winit 的观察者收不到：
     // 必须在 start 之前把「补发」排进主队列，start 里 CFRunLoop 开跑后才会派发。
     // 关键点：异步派发让 App::resumed → Renderer::new 跑在一个新的主队列 block 上，

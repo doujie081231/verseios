@@ -125,7 +125,9 @@ pub unsafe extern "C" fn horizon_ios_start(home: *const c_char) -> i32 {
     let _ = std::env::set_current_dir(&dir);
 
     // entry::main 走到游戏循环，直到玩家退出才返回（与桌面可执行文件同一入口）。
+    eprintln!("[Horizon] horizon_ios_start -> entry::main");
     horizon_client::entry::main();
+    eprintln!("[Horizon] entry::main 意外返回");
     0
 }
 

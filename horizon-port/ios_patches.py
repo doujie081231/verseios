@@ -186,7 +186,8 @@ PATCHES = [
             unsafe { msg_send_id![UIApplication::class(), sharedApplication] };
         // 嵌入式宿主（Compose 启动器）：本进程已调用过 UIApplicationMain，winit 不能再当 App 入口，
         // 否则会 panic。这里改成「跳过 UIApplicationMain，由宿主驱动主 run loop」。
-        let embedded = application.is_some();''',
+        let embedded = application.is_some();
+        eprintln!("[Winit] run_app 进入 embedded={embedded}");''',
      "宿主 App 已启动时不再 panic，转为嵌入式运行"),
     (WIT_EL,
      r'''        unsafe {
@@ -207,6 +208,7 @@ PATCHES = [
             extern "C" {
                 fn CFRunLoopRun();
             }
+            eprintln!("[Winit] 观察者已注册，进入 CFRunLoopRun");
             unsafe { CFRunLoopRun() };
             unreachable!()
         }
@@ -243,7 +245,8 @@ PATCHES = [
                     let _: () = msg_send![&*this, setWindowScene: scene];
                 }
             }
-        }''',
+        }
+        eprintln!("[Winit] UIWindow 创建并挂到场景完成");''',
      "把 winit 创建的 UIWindow 关联到宿主 App 的 UIWindowScene"),
     # ---- 关键：Poll 的「忙等定时器」会让主 run loop 永远进不了 wait ----
     # winit 用 0.1µs 的重复定时器模拟 Poll。只要有一个「已到期」的定时器存在，
@@ -280,6 +283,44 @@ PATCHES = [
         unsafe { CFRunLoopTimerSetNextFireDate(self.timer, CFAbsoluteTimeGetCurrent()) }
     }''',
      "start() 用当前时间而不是 f64::MIN，否则重复定时器依旧立刻连续触发"),
+    # ---- 诊断标记：主线程到底走到哪一步 ----
+    # 之前的现象是「引擎日志跑到 rest-ready 后彻底安静」，无法判断卡在进入 run loop 之前
+    # 还是之后。这几条 eprintln 会写进启动器的 latestlog.txt，用来看清事件循环是否真的在迭代。
+    (WIT_AS,
+     r'''pub fn did_finish_launching(mtm: MainThreadMarker) {
+    let mut this = AppState::get_mut(mtm);''',
+     r'''pub fn did_finish_launching(mtm: MainThreadMarker) {
+    eprintln!("[Winit] did_finish_launching 收到");
+    let mut this = AppState::get_mut(mtm);''',
+     "诊断：确认宿主补发的 didFinishLaunching 通知被 winit 收到"),
+    (WIT_AS,
+     r'''pub fn handle_wakeup_transition(mtm: MainThreadMarker) {
+    let mut this = AppState::get_mut(mtm);''',
+     r'''pub fn handle_wakeup_transition(mtm: MainThreadMarker) {
+    {
+        use core::sync::atomic::{AtomicUsize, Ordering};
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let n = N.fetch_add(1, Ordering::Relaxed);
+        if n < 12 || n % 240 == 0 {
+            eprintln!("[Winit] wakeup #{n}");
+        }
+    }
+    let mut this = AppState::get_mut(mtm);''',
+     "诊断：run loop 是否每帧唤醒（wakeup 计数）"),
+    (WIT_AS,
+     r'''pub fn handle_main_events_cleared(mtm: MainThreadMarker) {
+    let mut this = AppState::get_mut(mtm);''',
+     r'''pub fn handle_main_events_cleared(mtm: MainThreadMarker) {
+    {
+        use core::sync::atomic::{AtomicUsize, Ordering};
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let n = N.fetch_add(1, Ordering::Relaxed);
+        if n < 12 || n % 240 == 0 {
+            eprintln!("[Winit] main_events_cleared #{n}");
+        }
+    }
+    let mut this = AppState::get_mut(mtm);''',
+     "诊断：BeforeWaiting 观察者是否真的在跑（CA 提交与重绘都挂在这里）"),
 ]
 
 
