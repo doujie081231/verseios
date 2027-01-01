@@ -429,6 +429,21 @@ static NSString *verseRendererForVersion(NSString *versionId) {
     NSDictionary *metadata = task.metadata;
     NSString *versionId = self.pendingVersionId;
     BOOL shouldLaunch = self.launchAfterInstall;
+    // MCDL 在「SHA1 校验失败 → 重新下载」这条路径上不会回填 task.metadata，
+    // 但版本 json 其实已经落盘（内容合法）。这里从磁盘读回来，
+    // 避免明明装好了却报「安装完成后未取到版本元数据」。
+    if (metadata == nil && versionId.length > 0) {
+        NSString *jsonPath = [NSString stringWithFormat:@"%s/versions/%@/%@.json",
+                              getenv("GAME_DIR"), versionId, versionId];
+        NSData *jsonData = [NSData dataWithContentsOfFile:jsonPath];
+        if (jsonData.length > 0) {
+            id parsed = [NSJSONSerialization JSONObjectWithData:jsonData options:0 error:nil];
+            if ([parsed isKindOfClass:NSDictionary.class]) {
+                metadata = parsed;
+                NSLog(@"[VerseEngine] metadata recovered from disk: %@", jsonPath);
+            }
+        }
+    }
     NSLog(@"[VerseEngine] install finished %@ launch=%d metadata=%d",
           versionId, shouldLaunch, metadata != nil);
 
