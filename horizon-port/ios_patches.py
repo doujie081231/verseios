@@ -208,10 +208,14 @@ PATCHES = [
             if let Some(app) = application {
                 let center: Retained<NSNotificationCenter> =
                     unsafe { msg_send_id![NSNotificationCenter::class(), defaultCenter] };
-                for name in [
-                    UIApplicationDidFinishLaunchingNotification,
-                    UIApplicationDidBecomeActiveNotification,
-                ] {
+                // extern static 只能在 unsafe 里取
+                let names = unsafe {
+                    [
+                        UIApplicationDidFinishLaunchingNotification,
+                        UIApplicationDidBecomeActiveNotification,
+                    ]
+                };
+                for name in names {
                     unsafe {
                         let _: () = msg_send![&center, postNotificationName: name, object: &*app];
                     }
