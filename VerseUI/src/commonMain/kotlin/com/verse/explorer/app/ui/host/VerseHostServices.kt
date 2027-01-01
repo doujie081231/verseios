@@ -669,6 +669,63 @@ object VerseEngineSettingsProvider {
     var service: VerseEngineSettingsService? = null
 }
 
+/**
+ * Java 管理页的数据契约。
+ *
+ * 安卓：四个大版本（8/17/21/25）各自可下载安装、可导入本地 zip；
+ * iOS：运行时随包内置，[supportsInstall]/[supportsImport] 返回 false，
+ * 页面只展示内置运行时并允许切换默认版本与 JVM 参数。
+ */
+data class VerseJavaBuildUi(
+    /** 存储/文件名里用的大版本号（"8" / "17" / "21" / "25"） */
+    val version: String = "",
+    val displayName: String = "",
+    /** 支持的 Minecraft 版本区间文案 */
+    val mcVersions: String = ""
+)
+
+data class VerseJavaRuntimeUi(
+    val version: Int = 0,
+    val name: String = "",
+    val arch: String = "",
+    val path: String = ""
+)
+
+interface VerseJavaService {
+    /** 平台支持的 Java 大版本列表（决定页面展示几行） */
+    fun builds(): List<VerseJavaBuildUi> = emptyList()
+    fun installedRuntimes(): List<VerseJavaRuntimeUi> = emptyList()
+    /** 当前默认的 Java 大版本号 */
+    fun selectedVersion(): String = ""
+    fun setSelectedVersion(version: String) = Unit
+    fun gcType(): String = "G1GC"
+    fun setGcType(gc: String) = Unit
+    /** 指定 Java 版本可用的垃圾回收器；平台未接入时为空 */
+    fun gcOptions(javaVersion: String): List<String> = emptyList()
+    /** 实际下发的 JVM 参数预览 */
+    fun jvmArgsPreview(javaVersion: String, gcType: String): List<String> = emptyList()
+    fun customJvmArgs(): String = ""
+    fun setCustomJvmArgs(args: String) = Unit
+    /** 是否支持下载安装 / 导入本地运行时（iOS 内置运行时，两者均为 false） */
+    fun supportsInstall(): Boolean = false
+    fun supportsImport(): Boolean = false
+    /**
+     * 安装指定大版本：[onProgress] 收阶段性文案，[onResult] 收最终结果（成功与否 + 错误文案）。
+     * 回调可能在后台线程触发，调用方须自行切回 UI 线程。
+     */
+    fun install(version: String, onProgress: (String) -> Unit, onResult: (Boolean, String?) -> Unit) =
+        onResult(false, "当前平台不支持安装 Java 运行时")
+    /** 导入本地 Java 包（平台负责弹选择器）；语义同 [install] */
+    fun importRuntime(onProgress: (String) -> Unit, onResult: (Boolean, String?) -> Unit) =
+        onResult(false, "当前平台不支持导入 Java 运行时")
+    /** 重新扫描已安装运行时 */
+    fun refresh() = Unit
+}
+
+object VerseJavaProvider {
+    var service: VerseJavaService? = null
+}
+
 /** 联机页平台能力：网络信息 + 多人联机开关 + 日志导出 */
 interface VerseLanService {
     fun localIps(): List<String>

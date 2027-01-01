@@ -62,7 +62,7 @@ VerseApp（Android 壳）    VerseIOS（iOS 壳）
 | 联机 | `LanScreen` | `LanPage` | A |
 | 传输 | 已插件化 | `TransferPage`（sculk） | B 需与插件体系对齐 |
 | 插件 | `PluginsScreen` + `PluginSlot` + 插件分类 | 无 | C 整块缺失 |
-| Java / JRE 管理 | `JavaScreen` | 无（固定内嵌 runtime） | C 整块缺失 |
+| Java / JRE 管理 | `JavaScreen` + `JavaComponents` | 共享 `VerseJavaSettingsPage`（运行时清单/安装/GC/参数预览/自定义参数）；iOS 未接服务 | B 页面已单源，iOS 待接线 |
 | 设置 | `SettingsScreen` | `SettingsPage` | B 子项待对齐 |
 | 问题反馈 | `ConsoleScreen` | `FeedbackPage` | A |
 | 控制布局 | — | `ControlLayoutsPage` | 需反向确认 |

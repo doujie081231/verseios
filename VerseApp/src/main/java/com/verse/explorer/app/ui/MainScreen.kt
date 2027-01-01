@@ -197,7 +197,7 @@ fun MainScreen(
             composable("skin_library") { SkinLibraryScreen(navController) }
             composable(Screen.Lan.route) { LanScreen(navController) }
             composable(Screen.Transfer.route) { TransferScreen() }
-            composable(Screen.Java.route) { JavaScreen(navController) }
+            composable(Screen.Java.route) { JavaSettingsRoute(navController) }
             composable(Screen.Console.route) { ConsoleScreen(navController) }
             composable("installed_versions") {
                 InstalledVersionsRoute(navController = navController)
@@ -298,6 +298,38 @@ fun MainScreen(
         // 点任务卡片可跳回任务所属页面（版本/整合包下载弹窗支持最小化-恢复）
         DownloadDock(navController = navController)
     }
+}
+
+/**
+ * 「Java 管理」路由：渲染共享页 [VerseJavaSettingsPage]，数据与安装能力来自
+ * [com.verse.explorer.app.ui.host.VerseJavaProvider]（Android 实现见 host/AndroidHostServices.kt）。
+ *
+ * 导入本地运行时需要系统选择器，只能在这里注册后转发给服务层。
+ */
+@Composable
+private fun JavaSettingsRoute(navController: NavHostController) {
+    var pendingImport by remember { mutableStateOf<((Uri?) -> Unit)?>(null) }
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri -> pendingImport?.invoke(uri); pendingImport = null }
+
+    DisposableEffect(Unit) {
+        AndroidHostPickerBridge.pickJavaArchive = { callback ->
+            pendingImport = callback
+            importLauncher.launch(
+                arrayOf(
+                    "application/zip",
+                    "application/x-zip-compressed",
+                    "application/octet-stream"
+                )
+            )
+        }
+        onDispose { AndroidHostPickerBridge.pickJavaArchive = null }
+    }
+
+    com.verse.explorer.app.ui.host.VerseJavaSettingsPage(
+        onBack = { navController.popBackStack() }
+    )
 }
 
 /**

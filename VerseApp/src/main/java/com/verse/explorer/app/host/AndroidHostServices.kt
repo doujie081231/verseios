@@ -41,6 +41,12 @@ import com.verse.explorer.core.data.SettingsRepository
 import com.verse.explorer.core.data.VersionMetaRepository
 import com.verse.explorer.core.data.VersionSettingsRepository
 import com.verse.explorer.core.java.JavaRuntimeManager
+import com.verse.explorer.core.data.java.JavaRuntimeRepository
+import com.verse.explorer.app.launch.JvmArgsBuilder
+import com.verse.explorer.app.ui.host.VerseJavaBuildUi
+import com.verse.explorer.app.ui.host.VerseJavaProvider
+import com.verse.explorer.app.ui.host.VerseJavaRuntimeUi
+import com.verse.explorer.app.ui.host.VerseJavaService
 import com.verse.explorer.core.version.MinecraftVersion
 import com.verse.explorer.core.version.VersionType
 import kotlinx.coroutines.Job
@@ -132,6 +138,7 @@ internal fun installAndroidHostServices(context: Context) {
     VerseWorldsProvider.service = AndroidWorldsService(appContext)
     VerseModsProvider.service = AndroidModsService(appContext)
     VerseLoaderInstallProvider.service = AndroidLoaderInstallService(appContext)
+    VerseJavaProvider.service = AndroidJavaService(appContext)
     installRemoteImageLoader(appContext)
 }
 
@@ -179,6 +186,9 @@ internal object AndroidHostPickerBridge {
 
     /** 实例目录导入：壳弹系统选择器，把选中的 Uri 交回（null = 取消） */
     var onPickInstanceFile: ((String, String, (Uri?) -> Unit) -> Unit)? = null
+
+    /** Java 管理页导入本地运行时：壳弹系统选择器（zip），把选中的 Uri 交回（null = 取消） */
+    var pickJavaArchive: (((Uri?) -> Unit) -> Unit)? = null
 
     /** 存档导入：壳弹系统选择器 */
     var onPickWorldFile: ((String, (Uri?) -> Unit) -> Unit)? = null
@@ -1730,5 +1740,124 @@ internal class AndroidLoaderInstallService(private val context: Context) : Verse
             ModLoaderType.QUILT,
             ModLoaderType.OPTIFINE
         ).firstOrNull { it.apiId == loaderId }
+}
+
+/**
+ * Java 管理页的安卓实现：运行时清单来自 [JavaRuntimeRepository]，
+ * 默认版本/GC/自定义参数持久化在 [SettingsRepository]，安装走 [JavaRuntimeManager.installJre]，
+ * 导入本地 zip 交给界面层注册的系统选择器（[AndroidHostPickerBridge.pickJavaArchive]）。
+ */
+internal class AndroidJavaService(private val context: Context) : VerseJavaService {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    override fun builds(): List<VerseJavaBuildUi> = listOf(
+        VerseJavaBuildUi("8", "Java 8", "Minecraft 1.7 - 1.16"),
+        VerseJavaBuildUi("17", "Java 17", "Minecraft 1.18 - 1.20.4"),
+        VerseJavaBuildUi("21", "Java 21", "Minecraft 1.20.5 - 1.21.x"),
+        VerseJavaBuildUi("25", "Java 25", "Minecraft 1.22+, 快照")
+    )
+
+    override fun installedRuntimes(): List<VerseJavaRuntimeUi> =
+        JavaRuntimeRepository.loadInstalledRuntimes(context).map {
+            VerseJavaRuntimeUi(
+                version = it.version,
+                name = it.name,
+                arch = it.arch,
+                path = it.path.absolutePath
+            )
+        }
+
+    override fun selectedVersion(): String = SettingsRepository.getJavaVersion()
+
+    override fun setSelectedVersion(version: String) {
+        SettingsRepository.setJavaVersion(version)
+    }
+
+    override fun gcType(): String = SettingsRepository.getGcType()
+
+    override fun setGcType(gc: String) {
+        SettingsRepository.setGcType(gc)
+    }
+
+    override fun gcOptions(javaVersion: String): List<String> {
+        val versionNum = javaVersion.toIntOrNull() ?: 17
+        return JvmArgsBuilder.SUPPORTED_GC[versionNum] ?: listOf("G1GC")
+    }
+
+    override fun jvmArgsPreview(javaVersion: String, gcType: String): List<String> {
+        val versionNum = javaVersion.toIntOrNull() ?: 17
+        return JvmArgsBuilder.getJvmArgsPreview(versionNum, gcType)
+    }
+
+    override fun customJvmArgs(): String = SettingsRepository.getCustomJvmArgs()
+
+    override fun setCustomJvmArgs(args: String) {
+        SettingsRepository.setCustomJvmArgs(args)
+    }
+
+    override fun supportsInstall(): Boolean = true
+
+    override fun supportsImport(): Boolean = true
+
+    override fun install(
+        version: String,
+        onProgress: (String) -> Unit,
+        onResult: (Boolean, String?) -> Unit
+    ) {
+        scope.launch {
+            runCatching {
+                onProgress("正在安装...")
+                JavaRuntimeManager.installJre(context, "java$version") { progress ->
+                    onProgress(progress.message)
+                }
+            }.onSuccess { result ->
+                if (result.isSuccess) {
+                    SettingsRepository.setJavaVersion(version)
+                    onResult(true, null)
+                } else {
+                    onResult(false, "安装失败: ${result.exceptionOrNull()?.message ?: "未知错误"}")
+                }
+            }.onFailure {
+                onResult(false, "安装异常: ${it.message}")
+            }
+        }
+    }
+
+    override fun importRuntime(
+        onProgress: (String) -> Unit,
+        onResult: (Boolean, String?) -> Unit
+    ) {
+        val picker = AndroidHostPickerBridge.pickJavaArchive
+        if (picker == null) {
+            onResult(false, "当前界面暂不支持选择文件")
+            return
+        }
+        picker { uri ->
+            if (uri == null) {
+                onResult(false, "已取消")
+            } else {
+                scope.launch {
+                    onProgress("正在导入 Java...")
+                    runCatching {
+                        val displayName = context.contentResolver
+                            .query(uri, null, null, null, null)?.use { cursor ->
+                                val idx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                                if (idx >= 0 && cursor.moveToFirst()) cursor.getString(idx) else null
+                            } ?: uri.lastPathSegment ?: "imported-java"
+                        val input = context.contentResolver.openInputStream(uri)
+                            ?: throw Exception("无法读取所选文件")
+                        input.use { JavaRuntimeManager.importJava(context, it, displayName) }
+                    }.onSuccess { runtime ->
+                        onResult(true, "导入完成：${runtime.name}（${runtime.arch}）")
+                    }.onFailure {
+                        onResult(false, "导入失败: ${it.message}")
+                    }
+                }
+            }
+        }
+    }
+
+    override fun refresh() = Unit
 }
 
