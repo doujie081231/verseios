@@ -50,6 +50,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.verse.explorer.app.ui.VersePlatformServices
+import com.verse.explorer.app.ui.openExternalUrl
+import kotlinx.coroutines.launch
 import com.verse.explorer.app.ui.components.PcButton
 import com.verse.explorer.app.ui.components.PcButtonVariant
 import com.verse.explorer.app.ui.components.PcCard
@@ -62,7 +65,7 @@ import com.verse.explorer.app.ui.theme.VerseColors
 
 /** 已迁移到共享层的子页标题（按左栏顺序；未迁移的子页暂不出现在共享页里） */
 private val launcherSettingsPages =
-    listOf("启动设置", "个性化", "触控布局", "控制设置", "手柄设置")
+    listOf("启动设置", "个性化", "触控布局", "控制设置", "手柄设置", "关于")
 
 /**
  * 启动器设置页（安卓原版 6 个子页中的「启动设置」已迁移）：
@@ -143,7 +146,8 @@ fun VerseLauncherSettingsPage(
                 3 -> {
                     controlSettingsItems(pointerContent)
                 }
-                else -> gamepadItems()
+                4 -> gamepadItems()
+                else -> aboutItems(service, draft, ::update)
             }
             item { Spacer(Modifier.height(16.dp)) }
         }
@@ -1672,6 +1676,172 @@ private fun KeyPickItem(name: String, selected: Boolean, onPick: () -> Unit) {
                 Modifier.size(16.dp),
                 VerseColors.PcAccent
             )
+        }
+    }
+}
+
+/**
+ * 「关于」子页：通用（调试模式）/ 版本信息 / 版本更新 / 恢复默认设置。
+ * 致谢、开源许可、安装包校验等纯展示内容由平台以 [aboutExtras] 插槽补在最后。
+ */
+private fun androidx.compose.foundation.lazy.LazyListScope.aboutItems(
+    service: VerseSettingsService?,
+    draft: VerseSettingsUi,
+    update: ((VerseSettingsUi) -> VerseSettingsUi) -> Unit
+) {
+    item {
+        PcCard(title = "通用") {
+            PcSwitchRow("调试模式", "启用额外的调试信息和日志", draft.debugMode) { on ->
+                update { it.copy(debugMode = on) }
+            }
+        }
+    }
+
+    item {
+        PcCard(title = "版本") {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "Verse App",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = VerseColors.PcTextPrimary,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    "v${com.verse.explorer.app.ui.VersePlatformServices.versionName} " +
+                        "(${com.verse.explorer.app.ui.VersePlatformServices.versionCode})",
+                    fontSize = 13.sp,
+                    color = VerseColors.PcTextSecondary
+                )
+            }
+            Text(
+                "新一代 Minecraft 启动器",
+                fontSize = 12.sp,
+                color = VerseColors.PcTextMuted
+            )
+        }
+    }
+
+    item {
+        var checking by remember { mutableStateOf(false) }
+        var result by remember { mutableStateOf<VerseUpdateUi?>(null) }
+        var tip by remember { mutableStateOf<String?>(null) }
+        val scope = androidx.compose.runtime.rememberCoroutineScope()
+        val hint = remember(service) { service?.backgroundUpdateHint() }
+        var needPermission by remember(service) {
+            mutableStateOf(service?.needsBackgroundUpdatePermission() == true)
+        }
+
+        PcCard(title = "版本更新") {
+            Text(
+                "当前版本 v${com.verse.explorer.app.ui.VersePlatformServices.versionName}",
+                fontSize = 12.sp,
+                color = VerseColors.PcTextSecondary
+            )
+            hint?.let {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    it,
+                    fontSize = 11.sp,
+                    color = if (needPermission) VerseColors.PcOrange else VerseColors.PcTextMuted
+                )
+            }
+            if (needPermission) {
+                Spacer(Modifier.height(8.dp))
+                PcButton(
+                    text = "允许后台检查",
+                    onClick = {
+                        service?.requestBackgroundUpdatePermission()
+                        needPermission = service?.needsBackgroundUpdatePermission() == true
+                    },
+                    variant = PcButtonVariant.OUTLINE
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            PcButton(
+                text = if (checking) "检查中..." else "检查更新",
+                onClick = {
+                    if (checking) return@PcButton
+                    checking = true
+                    tip = null
+                    scope.launch {
+                        val info = service?.checkUpdate()
+                        checking = false
+                        if (info == null) {
+                            tip = "当前已是最新版本"
+                        } else {
+                            result = info
+                        }
+                    }
+                },
+                enabled = !checking,
+                variant = PcButtonVariant.OUTLINE,
+                modifier = Modifier.fillMaxWidth()
+            )
+            tip?.let {
+                Spacer(Modifier.height(8.dp))
+                Text(it, fontSize = 11.sp, color = VerseColors.PcTextMuted)
+            }
+        }
+
+        result?.let { info ->
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { result = null },
+                containerColor = VerseColors.PcBgSecondary,
+                titleContentColor = VerseColors.PcTextPrimary,
+                title = { Text("发现新版本 v${info.versionName}", fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
+                text = {
+                    androidx.compose.foundation.layout.Column(
+                        modifier = Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState())
+                    ) {
+                        if (info.releaseDate.isNotBlank()) {
+                            Text(
+                                "发布日期：${info.releaseDate}",
+                                fontSize = 12.sp,
+                                color = VerseColors.PcTextSecondary
+                            )
+                            Spacer(Modifier.height(8.dp))
+                        }
+                        info.changelog.forEach { line ->
+                            Text(line, fontSize = 12.sp, color = VerseColors.PcTextSecondary)
+                            Spacer(Modifier.height(2.dp))
+                        }
+                    }
+                },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(onClick = {
+                        result = null
+                        if (info.downloadUrl.isNotBlank()) {
+                            com.verse.explorer.app.ui.openExternalUrl(info.downloadUrl)
+                        }
+                    }) { Text("前往下载", color = VerseColors.PcAccent) }
+                },
+                dismissButton = {
+                    androidx.compose.material3.TextButton(onClick = { result = null }) {
+                        Text("稍后", color = VerseColors.PcTextSecondary)
+                    }
+                }
+            )
+        }
+    }
+
+    item {
+        var tip by remember { mutableStateOf<String?>(null) }
+        PcButton(
+            text = "恢复默认设置",
+            onClick = {
+                service?.resetAll()
+                tip = "已恢复默认设置"
+            },
+            variant = PcButtonVariant.OUTLINE,
+            modifier = Modifier.fillMaxWidth()
+        )
+        tip?.let {
+            Spacer(Modifier.height(8.dp))
+            Text(it, fontSize = 11.sp, color = VerseColors.PcGreen)
         }
     }
 }

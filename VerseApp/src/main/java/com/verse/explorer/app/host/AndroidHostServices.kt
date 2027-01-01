@@ -26,6 +26,7 @@ import com.verse.explorer.app.ui.host.VerseGameDirUi
 import com.verse.explorer.app.ui.host.VerseSettingsProvider
 import com.verse.explorer.app.ui.host.VerseSettingsService
 import com.verse.explorer.app.ui.host.VerseSettingsUi
+import com.verse.explorer.app.ui.host.VerseUpdateUi
 import com.verse.explorer.app.ui.host.VersePersonalizationProvider
 import com.verse.explorer.app.ui.host.VersePersonalizationService
 import com.verse.explorer.app.ui.host.VersePersonalizationUi
@@ -2064,7 +2065,8 @@ internal class AndroidSettingsService(private val context: Context) : VerseSetti
         maxMemoryMb = SettingsRepository.getMaxMemory().toFloat(),
         customJvmArgs = SettingsRepository.getCustomJvmArgs(),
         launchMethod = SettingsRepository.getLaunchMethod(),
-        downloadSource = SettingsRepository.getDownloadSource()
+        downloadSource = SettingsRepository.getDownloadSource(),
+        debugMode = SettingsRepository.getDebugMode()
     )
 
     override fun save(settings: VerseSettingsUi) {
@@ -2122,6 +2124,7 @@ internal class AndroidSettingsService(private val context: Context) : VerseSetti
         if (settings.customJvmArgs != cur.customJvmArgs) SettingsRepository.setCustomJvmArgs(settings.customJvmArgs)
         if (settings.launchMethod != cur.launchMethod) SettingsRepository.setLaunchMethod(settings.launchMethod)
         if (settings.downloadSource != cur.downloadSource) SettingsRepository.setDownloadSource(settings.downloadSource)
+        if (settings.debugMode != cur.debugMode) SettingsRepository.setDebugMode(settings.debugMode)
     }
 
     override fun rendererOptions(): List<Pair<String, String>> = runCatching {
@@ -2185,6 +2188,64 @@ internal class AndroidSettingsService(private val context: Context) : VerseSetti
 
     override fun openJavaSettings() {
         AndroidHostPickerBridge.openJavaSettings?.invoke()
+    }
+
+    override suspend fun checkUpdate(): VerseUpdateUi? {
+        val info = com.verse.explorer.app.data.UpdateChecker.check() ?: return null
+        return VerseUpdateUi(
+            versionName = info.versionName,
+            releaseDate = info.releaseDate,
+            changelog = info.changelog,
+            downloadUrl = info.downloadUrl ?: ""
+        )
+    }
+
+    override fun backgroundUpdateHint(): String? {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager ?: return null
+        val ignored = runCatching {
+            pm.isIgnoringBatteryOptimizations(context.packageName)
+        }.getOrDefault(false)
+        return if (ignored) {
+            "后台更新检查：已允许（每 6 小时一次）"
+        } else {
+            "后台更新检查可能被系统限制，建议点下方按钮允许后台运行"
+        }
+    }
+
+    override fun needsBackgroundUpdatePermission(): Boolean {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager ?: return false
+        return runCatching { pm.isIgnoringBatteryOptimizations(context.packageName) }
+            .getOrDefault(true).not()
+    }
+
+    override fun requestBackgroundUpdatePermission() {
+        runCatching {
+            context.startActivity(
+                android.content.Intent(
+                    android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:${context.packageName}")
+                )
+            )
+        }
+    }
+
+    override fun resetAll() {
+        SettingsRepository.resetToDefaults()
+        com.verse.explorer.app.ui.DisplayNotch.updateIgnoreNotch(false)
+        com.verse.explorer.app.ui.theme.VerseColors.customAccent = null
+        SettingsRepository.setThemeAccent("")
+        VersePersonalization.setStyle("none")
+        VersePersonalization.setOpacity(95)
+        VersePersonalization.applyBackgroundBlur(0)
+        VersePersonalization.applyBackgroundBlurType("background")
+        VersePersonalization.applyVideoVolume(0)
+        VersePersonalization.applyColorTheme("LIGHT")
+        VersePersonalization.applyThemeCustomColor(0xFF0000FF.toInt())
+        VersePersonalization.applyPaletteStyle("TonalSpot")
+        VersePersonalization.applyDarkMode("FOLLOW_SYSTEM")
+        VersePersonalization.applyLauncherFullScreen(true)
+        VersePersonalization.clear(context, "image")
+        VersePersonalization.clear(context, "video")
     }
 }
 

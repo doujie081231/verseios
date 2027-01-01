@@ -769,7 +769,17 @@ data class VerseSettingsUi(
     /** 启动方式：pojav / boat */
     val launchMethod: String = "pojav",
     /** 下载源：bmclapi / official / mojang */
-    val downloadSource: String = "bmclapi"
+    val downloadSource: String = "bmclapi",
+    /** 调试模式（额外调试信息与日志） */
+    val debugMode: Boolean = false
+)
+
+/** 检查更新结果（关于页展示版本更新弹窗用） */
+data class VerseUpdateUi(
+    val versionName: String = "",
+    val releaseDate: String = "",
+    val changelog: List<String> = emptyList(),
+    val downloadUrl: String = ""
 )
 
 /** 游戏目录信息（安卓可迁移到应用专属外部目录；iOS 沙盒无此概念） */
@@ -798,6 +808,15 @@ interface VerseSettingsService {
     ) = onResult(false, "当前平台不支持迁移游戏目录")
     /** 打开平台的 Java 运行时管理页 */
     fun openJavaSettings() = Unit
+    /** 手动检查更新：null 表示已是最新（或不做检查） */
+    suspend fun checkUpdate(): VerseUpdateUi? = null
+    /** 后台更新检查的状态提示；null 表示平台没有后台检查能力 */
+    fun backgroundUpdateHint(): String? = null
+    /** 是否还需要用户去允许后台运行（安卓的电池优化） */
+    fun needsBackgroundUpdatePermission(): Boolean = false
+    fun requestBackgroundUpdatePermission() = Unit
+    /** 恢复默认设置 */
+    fun resetAll() = Unit
 }
 
 object VerseSettingsProvider {
