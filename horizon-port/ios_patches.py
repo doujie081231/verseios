@@ -228,21 +228,18 @@ PATCHES = [
      r'''        let this: Retained<Self> = unsafe { msg_send_id![mtm.alloc(), initWithFrame: frame] };''',
      r'''        let this: Retained<Self> = unsafe { msg_send_id![mtm.alloc(), initWithFrame: frame] };
 
-        // 宿主是场景化 App：把窗口挂到活跃的 UIWindowScene 上（外接屏/多任务取第一个）
+        // 宿主是场景化 App：把窗口挂到活跃的 UIWindowScene 上。
+        // 启动器的 Info.plist 只声明一个 UIWindowScene，所以取第一个即可；
+        // 这里不引用 UIWindowScene 类型（objc2-ui-kit 未导出），直接用 AnyObject 传指针。
         unsafe {
             let app: *mut AnyObject = msg_send![UIApplication::class(), sharedApplication];
             if !app.is_null() {
                 let scenes: *mut AnyObject = msg_send![app, connectedScenes];
                 let all: *mut AnyObject = msg_send![scenes, allObjects];
                 let count: usize = msg_send![all, count];
-                for i in 0..count {
-                    let scene: *mut AnyObject = msg_send![all, objectAtIndex: i];
-                    let is_scene: bool =
-                        msg_send![scene, isKindOfClass: objc2_ui_kit::UIWindowScene::class()];
-                    if is_scene {
-                        let _: () = msg_send![&*this, setWindowScene: scene];
-                        break;
-                    }
+                if count > 0 {
+                    let scene: *mut AnyObject = msg_send![all, objectAtIndex: 0usize];
+                    let _: () = msg_send![&*this, setWindowScene: scene];
                 }
             }
         }''',
