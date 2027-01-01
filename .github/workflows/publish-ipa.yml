@@ -1,16 +1,18 @@
 name: Publish unsigned IPA
 
-# 用途：把最新一次成功的「iOS IPA」构建产物挂到 GitHub Release。
+# 用途：把「iOS IPA」构建产物挂到 GitHub Release。
 # Actions artifact 下载必须登录 GitHub；Release 资源可以匿名下载，
-# 这样真机验证（Sideloadly 签名安装）就不需要把 token 交给任何外部脚本。
+# 这样真机验证（Sideloadly 签名安装）不需要把 token 交给任何外部脚本。
 on:
-  push:
-    paths:
-      - ".github/workflows/publish-ipa.yml"
+  # iOS IPA 构建结束后自动发布（workflow_run 只在主分支已有本文件后才会触发）
+  workflow_run:
+    workflows: ["iOS IPA"]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       run_id:
-        description: "指定要发布的 iOS IPA 构建 run id（留空则自动取最新一次成功构建）"
+        description: "指定要发布的 iOS IPA 构建 run id（留空则取最新一次成功构建）"
         required: false
         default: ""
 
@@ -20,40 +22,35 @@ permissions:
 
 concurrency:
   group: publish-ipa
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   publish:
+    # 只有构建成功才发布；失败/取消直接跳过，避免挂出坏包
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 60
     env:
       GH_TOKEN: ${{ github.token }}
+      EVENT_RUN_ID: ${{ github.event.workflow_run.id }}
     steps:
-      - name: 等待最新一次 iOS IPA 构建完成
+      - name: 解析要发布的构建
         run: |
           set -euo pipefail
           RUN_ID="${{ github.event.inputs.run_id }}"
-          if [ -n "$RUN_ID" ]; then
-            echo "使用指定 run: $RUN_ID"
-          else
-            for i in $(seq 1 120); do
-              info=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow=ios.yml --branch=main --limit=1 \
-                --json databaseId,status,conclusion --jq '.[0] | "\(.databaseId) \(.status) \(.conclusion)"')
-              echo "[$i] $info"
-              set -- $info
-              id="$1"; status="$2"; conclusion="${3:-}"
-              if [ "$status" = "completed" ]; then
-                if [ "$conclusion" = "success" ]; then RUN_ID="$id"; break; fi
-                echo "最新构建结论为 $conclusion，继续等待下一次构建"
-              fi
-              sleep 60
-            done
+          if [ -z "$RUN_ID" ] && [ -n "$EVENT_RUN_ID" ]; then
+            RUN_ID="$EVENT_RUN_ID"
           fi
-          if [ -z "${RUN_ID:-}" ]; then
-            echo "超时：没有等到成功的 iOS IPA 构建"
+          if [ -z "$RUN_ID" ]; then
+            RUN_ID=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow=ios.yml --branch=main \
+              --status=success --limit=1 --json databaseId --jq '.[0].databaseId')
+          fi
+          if [ -z "$RUN_ID" ] || [ "$RUN_ID" = "null" ]; then
+            echo "没有可发布的成功构建"
             exit 1
           fi
           echo "RUN_ID=$RUN_ID" >> "$GITHUB_ENV"
+          echo "将发布构建 #$RUN_ID"
 
       - name: 下载构建产物
         run: |
@@ -69,5 +66,6 @@ jobs:
           gh release create "$TAG" $(find out -name '*.ipa' -print) \
             --repo "$GITHUB_REPOSITORY" \
             --title "iOS 未签名 IPA $TAG" \
-            --notes "由 iOS IPA 构建 #$RUN_ID 产出。未签名包，需用 Sideloadly / AltStore 以个人 Apple ID 签名后安装到真机。"
+            --notes "由 iOS IPA 构建 #$RUN_ID 产出。未签名包，需用 Sideloadly / AltStore 以个人 Apple ID 签名后安装到真机。" \
+            --latest
           echo "下载地址：https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/VerseIOS-unsigned.ipa" >> "$GITHUB_STEP_SUMMARY"
