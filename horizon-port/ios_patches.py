@@ -15,6 +15,7 @@ SETUP = "crates/horizon-client/src/android_setup.rs"
 
 WIT_EL = "third_party/winit/src/platform_impl/ios/event_loop.rs"
 WIT_WIN = "third_party/winit/src/platform_impl/ios/window.rs"
+WIT_AS = "third_party/winit/src/platform_impl/ios/app_state.rs"
 
 # 首次准备流程要补的两个平台无关入口（iOS 走 C FFI，Android 走 JNI）
 IOS_SETUP_ENTRY = '''/// iOS 入口：在后台线程跑首次准备（与 nativeStart 等价），重复调用无副作用。
@@ -244,6 +245,41 @@ PATCHES = [
             }
         }''',
      "把 winit 创建的 UIWindow 关联到宿主 App 的 UIWindowScene"),
+    # ---- 关键：Poll 的「忙等定时器」会让主 run loop 永远进不了 wait ----
+    # winit 用 0.1µs 的重复定时器模拟 Poll。只要有一个「已到期」的定时器存在，
+    # CFRunLoop 就不会进入 sleeping 状态，于是：
+    #   - CoreAnimation 的提交观察者（注册在 kCFRunLoopBeforeWaiting）永不执行 -> 画面冻结
+    #   - winit 自己的 AfterWaiting/BeforeWaiting 观察者也不执行 -> 事件循环停摆，游戏窗口永不上屏
+    # 现象就是：点了「Rust 版」后点击动效卡住、启动器冻结、引擎日志跑到 rest-ready 后没动静。
+    # 改成 120Hz 节拍，让 run loop 每 8.3ms 真正睡一次，提交和事件都能跑起来。
+    (WIT_AS,
+     r'''            // Create a timer with a 0.1µs interval (1ns does not work) to mimic polling.
+            // It is initially setup with a first fire time really far into the
+            // future, but that gets changed to fire immediately in did_finish_launching
+            let timer = CFRunLoopTimerCreate(
+                ptr::null_mut(),
+                f64::MAX,
+                0.000_000_1,''',
+     r'''            // 嵌入式宿主：不能再用 0.1µs 的「忙等」定时器 —— 有已到期的定时器时主 run loop
+            // 不会进入 wait，CoreAnimation 提交（BeforeWaiting）和 winit 的事件观察者都跑不到，
+            // 结果就是画面冻结、游戏窗口不上屏。这里改成 120Hz 节拍（Poll 变成每 8.3ms 唤醒）。
+            // It is initially setup with a first fire time really far into the
+            // future, but that gets changed to fire immediately in did_finish_launching
+            let timer = CFRunLoopTimerCreate(
+                ptr::null_mut(),
+                f64::MAX,
+                1.0 / 120.0,''',
+     "Poll 改成 120Hz 节拍，让主 run loop 能进入 wait（否则 CA 不提交、窗口不上屏）"),
+    (WIT_AS,
+     r'''    fn start(&mut self) {
+        unsafe { CFRunLoopTimerSetNextFireDate(self.timer, f64::MIN) }
+    }''',
+     r'''    fn start(&mut self) {
+        // 「立刻触发」必须设为当前绝对时间。设成 f64::MIN 时，重复定时器的下一次触发时间
+        // 仍然停留在远古的过去，run loop 会连续立即触发，效果与 0.1µs 忙等完全一样。
+        unsafe { CFRunLoopTimerSetNextFireDate(self.timer, CFAbsoluteTimeGetCurrent()) }
+    }''',
+     "start() 用当前时间而不是 f64::MIN，否则重复定时器依旧立刻连续触发"),
 ]
 
 
