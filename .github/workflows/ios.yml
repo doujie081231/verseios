@@ -153,10 +153,23 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
+            ~/.rustup
             rust/sculk-ffi/target
           key: rust-ios-${{ runner.os }}-${{ hashFiles('rust/**/Cargo.lock', 'rust/**/Cargo.toml') }}
           restore-keys: |
             rust-ios-${{ runner.os }}-
+
+      # Horizon 引擎是这次构建里最慢的一步（冷编译约 30 分钟）。上游源码固定
+      # ref=android-v0.4.7，只要 horizon-port 补丁没改，产物就是确定的，可以整目录缓存。
+      - name: Cache Horizon engine build
+        uses: actions/cache@v4
+        with:
+          path: horizon-port/build/target
+          # 只对「补丁源码」做哈希：build/ 目录在保存时已存在，若纳入哈希会导致
+          # 保存时的 key 与恢复时的 key 不一致，缓存永远打不中
+          key: horizon-ios-${{ runner.os }}-v1-${{ hashFiles('horizon-port/Cargo.toml', 'horizon-port/src/**', 'horizon-port/*.py') }}
+          restore-keys: |
+            horizon-ios-${{ runner.os }}-v1-
 
       - name: Build sculk tunnel core (Rust, iosArm64)
         run: |
