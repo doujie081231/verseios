@@ -27,6 +27,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -135,7 +139,9 @@ fun VerseInstallFlowCard(
     state: VerseInstallUiState,
     onCancel: () -> Unit,
     onRetry: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    /** 右上角「最小化下载」：安装进行中才显示；null（默认）表示该平台没有下载小窗 */
+    onMinimize: (() -> Unit)? = null
 ) {
     val failed = state.stage == "failed" || state.error != null
     val allDone = state.done
@@ -155,20 +161,34 @@ fun VerseInstallFlowCard(
                 .heightIn(max = 520.dp)
         ) {
             Column(modifier = Modifier.fillMaxWidth().padding(20.dp)) {
-                Text(
-                    text = when {
-                        failed -> "安装失败"
-                        allDone -> "安装完成"
-                        else -> "正在安装"
-                    },
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = when {
-                        failed -> VerseColors.PcRed
-                        allDone -> DoneTextGreen
-                        else -> VerseColors.PcTextMuted
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = when {
+                            failed -> "安装失败"
+                            allDone -> "安装完成"
+                            else -> "正在安装"
+                        },
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = when {
+                            failed -> VerseColors.PcRed
+                            allDone -> DoneTextGreen
+                            else -> VerseColors.PcTextMuted
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                    // 最小化下载：与安卓原版一致，只在安装进行中显示
+                    if (!failed && !allDone && onMinimize != null) {
+                        IconButton(onClick = onMinimize, modifier = Modifier.size(24.dp)) {
+                            Icon(
+                                Icons.Filled.KeyboardArrowDown,
+                                contentDescription = "最小化下载",
+                                tint = VerseColors.PcTextSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
-                )
+                }
                 Spacer(Modifier.height(14.dp))
 
                 Column(

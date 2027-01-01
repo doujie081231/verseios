@@ -34,6 +34,7 @@ import com.verse.explorer.app.host.AndroidHostPickerBridge
 import com.verse.explorer.app.ui.components.ModpackImportFlow
 import com.verse.explorer.app.ui.components.RoseLoader
 import com.verse.explorer.app.ui.components.UpdateDialog
+import com.verse.explorer.app.ui.components.VersionNamingDialog
 import com.verse.explorer.app.ui.host.InstalledModsPage
 import com.verse.explorer.app.ui.host.InstalledVersionsPage
 import com.verse.explorer.app.ui.host.LoaderInstallPage
@@ -41,6 +42,8 @@ import com.verse.explorer.app.ui.host.VerseInstalledVersionProvider
 import com.verse.explorer.app.ui.host.VerseVersionCatalogProvider
 import com.verse.explorer.app.ui.host.VersionFolderPage
 import com.verse.explorer.app.ui.host.WorldsPage
+import com.verse.explorer.app.ui.host.VerseVersionInstallPage
+import com.verse.explorer.app.ui.host.VerseVersionInstallProvider
 import com.verse.explorer.app.ui.host.VerseVersionSettingsPage
 import com.verse.explorer.app.ui.host.VerseVersionSettingsProvider
 import com.verse.explorer.app.ui.host.VerseVersionSubPage
@@ -238,7 +241,7 @@ fun MainScreen(
                 val versionId = backStackEntry.arguments?.getString("versionId") ?: ""
                 val versionType = backStackEntry.arguments?.getString("versionType") ?: "release"
                 val versionUrl = backStackEntry.arguments?.getString("versionUrl") ?: ""
-                VersionDetailScreen(versionId, versionType, versionUrl, navController)
+                VersionInstallRoute(navController, versionId, versionType, versionUrl)
             }
             composable("mod_detail/{projectId}?source={source}") { backStackEntry ->
                 val projectId = backStackEntry.arguments?.getString("projectId") ?: ""
@@ -424,6 +427,40 @@ internal fun VersionCatalogRoute(navController: NavHostController) {
         },
         onOpenSettings = { id -> navController.navigate("version_settings/$id") },
         onOpenRust = { navController.navigate(Screen.Resources.route) }
+    )
+}
+
+/**
+ * 「版本下载 / 安装」路由：渲染共享页 [VerseVersionInstallPage]，安装状态与动作来自
+ * [VerseVersionInstallProvider]（Android 实现见 host/AndroidHostServices.kt）。
+ *
+ * 命名输入框是平台对话框（[VersionNamingDialog]），以插槽形式注入共享页；
+ * 冲突判定（已安装重名 / 带加载器时与基础原版同名）也由服务层给结论。
+ */
+@Composable
+private fun VersionInstallRoute(
+    navController: NavHostController,
+    versionId: String,
+    versionType: String,
+    versionUrl: String
+) {
+    val service = VerseVersionInstallProvider.service
+    VerseVersionInstallPage(
+        versionId = versionId,
+        versionType = versionType,
+        versionUrl = versionUrl,
+        onBack = { navController.popBackStack() },
+        namingDialog = { gameVersion, selectedLoaderId, onDismiss, onConfirm ->
+            VersionNamingDialog(
+                gameVersion = gameVersion,
+                selectedLoaderId = selectedLoaderId,
+                conflictsWith = { name ->
+                    service?.nameConflicts(versionId, name, selectedLoaderId != null) ?: false
+                },
+                onDismiss = onDismiss,
+                onConfirm = onConfirm
+            )
+        }
     )
 }
 

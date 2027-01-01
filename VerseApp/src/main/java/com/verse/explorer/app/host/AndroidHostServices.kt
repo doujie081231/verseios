@@ -67,6 +67,8 @@ import com.verse.explorer.core.data.SettingsRepository
 import com.verse.explorer.core.data.feedback.FeedbackRepository
 import com.verse.explorer.core.data.VersionMetaRepository
 import com.verse.explorer.core.data.VersionSettingsRepository
+import com.verse.explorer.core.data.version.LoaderRepository
+import com.verse.explorer.core.install.InstallStage
 import com.verse.explorer.core.java.JavaRuntimeManager
 import com.verse.explorer.core.data.java.JavaRuntimeRepository
 import com.verse.explorer.app.launch.JvmArgsBuilder
@@ -98,6 +100,15 @@ import com.verse.explorer.app.ui.host.VerseLoaderInstallProvider
 import com.verse.explorer.app.ui.host.VerseLoaderInstallService
 import com.verse.explorer.app.ui.host.VerseLoaderOptionUi
 import com.verse.explorer.app.ui.host.VerseLoaderVersionsUi
+import com.verse.explorer.app.ui.host.VerseInstallLoaderUi
+import com.verse.explorer.app.ui.host.VerseInstallLoaderVersionUi
+import com.verse.explorer.app.ui.host.VerseVersionInstallProvider
+import com.verse.explorer.app.ui.host.VerseVersionInstallService
+import com.verse.explorer.app.ui.host.VerseVersionInstallUi
+import com.verse.explorer.app.ui.host.verseInstallLoaderOptions
+import com.verse.explorer.app.download.DownloadCenter
+import com.verse.explorer.app.viewmodel.InstallState
+import com.verse.explorer.core.util.NetworkUtils
 import com.verse.explorer.app.ui.host.VerseModConflictResultUi
 import com.verse.explorer.app.ui.host.VerseModConflictUi
 import com.verse.explorer.app.ui.host.VerseModDetailUi
@@ -165,6 +176,7 @@ internal fun installAndroidHostServices(context: Context) {
     VerseWorldsProvider.service = AndroidWorldsService(appContext)
     VerseModsProvider.service = AndroidModsService(appContext)
     VerseLoaderInstallProvider.service = AndroidLoaderInstallService(appContext)
+    VerseVersionInstallProvider.service = AndroidVersionInstallService(appContext)
     VerseJavaProvider.service = AndroidJavaService(appContext)
     VerseFeedbackProvider.service = AndroidFeedbackService(appContext)
     VerseSettingsProvider.service = AndroidSettingsService(appContext)
@@ -1788,6 +1800,146 @@ internal class AndroidLoaderInstallService(private val context: Context) : Verse
             ModLoaderType.QUILT,
             ModLoaderType.OPTIFINE
         ).firstOrNull { it.apiId == loaderId }
+}
+
+/**
+ * 「版本下载 / 安装」页的 Android 实现：安装状态与动作来自 [VersionsViewModel]，
+ * 加载器可用版本来自 [LoaderRepository]，独占下载判断与最小化来自 [DownloadCenter]，
+ * 移动数据判断来自 [NetworkUtils]。
+ */
+internal class AndroidVersionInstallService(private val context: Context) : VerseVersionInstallService {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private val viewModel: VersionsViewModel
+        get() = VersionsViewModel.shared(context as Application)
+
+    override fun observe(versionId: String, onState: (VerseVersionInstallUi) -> Unit): () -> Unit {
+        val job = scope.launch {
+            combine(viewModel.installState, DownloadCenter.minimizedKeys) { state, minimized ->
+                state to minimized
+            }.collect { (state, minimized) ->
+                onState(state.toUi(minimized))
+            }
+        }
+        return { job.cancel() }
+    }
+
+    /** 与共享页内置的六项同一份列表（避免两处文案漂移） */
+    override fun loaders(): List<VerseInstallLoaderUi> = verseInstallLoaderOptions
+
+    override fun fetchLoaderVersions(
+        versionId: String,
+        loaderId: String,
+        onResult: (List<VerseInstallLoaderVersionUi>?, String?) -> Unit
+    ) {
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    when (loaderId) {
+                        "fabric" -> LoaderRepository.fetchFabricVersions(versionId)
+                        "forge" -> LoaderRepository.fetchForgeVersions(versionId)
+                        "neoforge" -> LoaderRepository.fetchNeoForgeVersions(versionId)
+                        "quilt" -> LoaderRepository.fetchQuiltVersions(versionId)
+                        "optifine" -> LoaderRepository.fetchOptiFineVersions(versionId)
+                        else -> emptyList()
+                    }
+                }
+            }
+            result.onSuccess { versions ->
+                onResult(
+                    versions.map { VerseInstallLoaderVersionUi(version = it.version, type = it.type) },
+                    null
+                )
+            }.onFailure {
+                // 与旧页一致：拉取失败只给一句「加载失败」
+                onResult(null, "加载失败")
+            }
+        }
+    }
+
+    override fun canStartInstall(): Boolean = DownloadCenter.canStart(exclusive = true)
+
+    override fun startInstall(
+        versionId: String,
+        versionType: String,
+        versionUrl: String,
+        installName: String,
+        loaderId: String,
+        loaderVersion: String?
+    ) {
+        // 与旧页一致：下载源选择不参与安装语义，这里同样不下发
+        viewModel.installVersion(
+            com.verse.explorer.core.version.MinecraftVersion(
+                id = versionId,
+                type = VersionType.entries.find { it.name.equals(versionType, ignoreCase = true) }
+                    ?: VersionType.RELEASE,
+                url = versionUrl,
+                releaseTime = ""
+            ),
+            installName = installName.ifBlank { versionId },
+            loaderType = loaderId.takeIf { it.isNotEmpty() },
+            loaderVersion = loaderVersion
+        )
+    }
+
+    override fun cancelInstall() {
+        viewModel.cancelInstall()
+    }
+
+    override fun resetInstallState() {
+        viewModel.resetInstallState()
+    }
+
+    override fun nameConflicts(versionId: String, name: String, hasLoader: Boolean): Boolean =
+        // 已安装版本重名，或带加载器时与基础原版目录（真实 MC 版本号）同名：
+        // 后者会让实例 versions/<name>/ 覆盖基础版本目录，必须禁止
+        viewModel.versionIdConflicts(name) || (hasLoader && name == versionId)
+
+    override fun isMobileNetwork(): Boolean = NetworkUtils.isMobileDataConnected(context)
+
+    override fun minimize() {
+        val state = viewModel.installState.value
+        DownloadCenter.minimize("version-install:${state.installName.ifBlank { state.versionId }}")
+    }
+
+    override fun markResultNotified() {
+        viewModel.markInstallResultNotified()
+    }
+
+    override fun openFolder(versionId: String) {
+        AndroidHostPickerBridge.onOpenVersionFolder?.invoke(
+            File(GameConfig.getVersionsDir(GameConfig.getGameDir(context)), versionId)
+        )
+    }
+
+    /** 安装状态 → 共享页快照（阶段键与共享安装流程卡片一致） */
+    private fun InstallState.toUi(minimized: Set<String>) = VerseVersionInstallUi(
+        versionId = versionId,
+        installing = isInstalling,
+        completed = isCompleted,
+        failed = isFailed,
+        progressText = message,
+        error = error,
+        stage = when (stage) {
+            InstallStage.PREPARING -> "preparing"
+            InstallStage.DOWNLOADING_VERSION -> "version"
+            InstallStage.DOWNLOADING_CLIENT -> "client"
+            InstallStage.DOWNLOADING_LIBRARIES -> "libraries"
+            InstallStage.DOWNLOADING_ASSETS -> "assets"
+            InstallStage.EXTRACTING_NATIVES -> "files"
+            InstallStage.COMPLETED -> "done"
+            InstallStage.FAILED -> "failed"
+        },
+        progress = progress,
+        downloaded = downloaded,
+        totalBytes = totalBytes,
+        speed = speed,
+        currentFile = currentFile,
+        installName = installName.ifBlank { versionId },
+        minimized = minimized.any { it.startsWith("version-install:") },
+        resultNotified = resultNotified
+    )
 }
 
 /**

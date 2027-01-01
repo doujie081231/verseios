@@ -56,7 +56,7 @@ VerseApp（Android 壳）    VerseIOS（iOS 壳）
 | 资源中心·数据包 / 地图 | 有分类 + 详情路由 | 共享 `ResourceSearchPage` + 数据包/地图列表与安装（`datapacks/`、`saves/<世界名>/`），iOS 未接分类 | B 安卓已单源，iOS 待接线 |
 | 已安装版本 | `InstalledVersionsScreen` | `InstalledVersionsPage` | A |
 | 版本设置 | `VersionSettingsScreen` | `VerseVersionSettingsPage` | B 字段待对齐 |
-| 版本详情 | `VersionDetailScreen` | 共享 `VersionDetailPage` 存在但未接路由 | C 未接线 |
+| 版本详情 | `VersionDetailScreen` + `VersionDetailComponents` | 共享 `VerseVersionInstallPage`（下载源/加载器/版本选择/安装流程/命名/移动数据确认） | A 已单源 |
 | 账户 | `AccountsScreen` + `AccountsComponents` | `AccountsPage`（已等价重写） | A（除 authlib） |
 | 皮肤库 | `SkinLibraryScreen` | `SkinPage`（账户详情入口） | A（入口差异） |
 | 联机 | `LanScreen` | `LanPage` | A |

@@ -1121,3 +1121,137 @@ interface VerseHorizonService {
 object VerseHorizonProvider {
     var service: VerseHorizonService? = null
 }
+
+/** 「下载源」区块的一行选项 */
+data class VerseInstallSourceUi(
+    val id: String = "",
+    val name: String = "",
+    val desc: String = ""
+)
+
+/** 「模组加载器」区块的一行选项：id 为空串表示「不安装（原版）」 */
+data class VerseInstallLoaderUi(
+    val id: String = "",
+    val name: String = "",
+    val desc: String = "",
+    /** 图标资源路径（icons/loader_icon_*.png）：共享层按路径解码，平台不参与绘制 */
+    val iconAsset: String = ""
+)
+
+/** 某加载器对当前基础版本可用的一个版本 */
+data class VerseInstallLoaderVersionUi(
+    /** 版本号（回传给 [VerseVersionInstallService.startInstall]） */
+    val version: String = "",
+    /** 展示名；留空时页面显示「加载器名 + 版本号」 */
+    val label: String = "",
+    /** 加载器标注（如 release / latest）；空串不显示第二行 */
+    val type: String = ""
+)
+
+/**
+ * 版本安装页的状态快照。
+ *
+ * 静态部分（类型标签 / 图标 / 选项列表）平台留空时由共享页按版本类型与内置选项兜底；
+ * 安装状态部分由平台适配器从各自的安装任务映射而来。
+ */
+data class VerseVersionInstallUi(
+    /** 当前快照对应的版本 id：页面只用同 id 的快照，避免串版本 */
+    val versionId: String = "",
+    /** 类型标签（如「快照版」）；留空时页面按 versionType 自行映射 */
+    val typeLabel: String = "",
+    /** 类型图标资源路径；留空时页面按 versionType 自行映射 */
+    val typeIconAsset: String = "",
+    /** 下载源选项；空表示用共享页内置的两项 */
+    val sources: List<VerseInstallSourceUi> = emptyList(),
+    /** 模组加载器选项；空表示用共享页内置的六项 */
+    val loaders: List<VerseInstallLoaderUi> = emptyList(),
+    /** 平台预置选中的加载器；留空表示由用户选择 */
+    val selectedLoader: String = "",
+    /** 加载器可用版本（平台也可由页面调用 fetchLoaderVersions 自行拉取） */
+    val loaderVersions: List<VerseInstallLoaderVersionUi> = emptyList(),
+    val loaderLoading: Boolean = false,
+    val loaderError: String? = null,
+    /** 安装状态 */
+    val installing: Boolean = false,
+    val completed: Boolean = false,
+    val failed: Boolean = false,
+    /** 安装进度文案（阶段说明） */
+    val progressText: String = "",
+    val error: String? = null,
+    /** 安装流程卡片：preparing / version / client / libraries / assets / files / done / failed */
+    val stage: String = "preparing",
+    val progress: Float = 0f,
+    val downloaded: Long = 0L,
+    val totalBytes: Long = 0L,
+    val speed: Long = 0L,
+    /** 当前下载的文件名 */
+    val currentFile: String = "",
+    /** 实际安装目录名（命名弹窗里用户填的名字） */
+    val installName: String = "",
+    /** 安装弹窗是否已最小化到下载小窗 */
+    val minimized: Boolean = false,
+    /** 安装结果（完成/失败）是否已经提示过 */
+    val resultNotified: Boolean = false
+)
+
+/**
+ * 「版本下载 / 安装」页的平台能力：安装状态订阅、加载器版本拉取、安装下发与取消、
+ * 命名冲突判断、移动网络提示、最小化与结果提示记账。
+ *
+ * 全部方法都有默认实现：平台不接入时页面只展示只读信息（iOS 目前不展示该页）。
+ */
+interface VerseVersionInstallService {
+    /** 订阅安装状态；返回取消订阅函数 */
+    fun observe(versionId: String, onState: (VerseVersionInstallUi) -> Unit): () -> Unit = { }
+
+    /** 可选加载器（含「不安装（原版）」）；空表示用共享页内置选项 */
+    fun loaders(): List<VerseInstallLoaderUi> = emptyList()
+
+    /** 拉取某加载器对该版本的可用版本：失败时给错误文案 */
+    fun fetchLoaderVersions(
+        versionId: String,
+        loaderId: String,
+        onResult: (List<VerseInstallLoaderVersionUi>?, String?) -> Unit
+    ) = onResult(emptyList(), null)
+
+    /** 现在能否开始下载（下载是独占任务：其它下载进行中时为 false） */
+    fun canStartInstall(): Boolean = false
+
+    /** 下发安装任务；loaderId 为空串表示原版 */
+    fun startInstall(
+        versionId: String,
+        versionType: String,
+        versionUrl: String,
+        installName: String,
+        loaderId: String,
+        loaderVersion: String?
+    ) = Unit
+
+    /** 取消安装并清理本次残留 */
+    fun cancelInstall() = Unit
+
+    /** 清掉安装状态（结果弹窗关闭后调用，避免重进页面再弹） */
+    fun resetInstallState() = Unit
+
+    /** 安装名是否冲突：已安装版本重名，或带加载器时与基础原版目录同名 */
+    fun nameConflicts(versionId: String, name: String, hasLoader: Boolean): Boolean = false
+
+    /** 当前是否在使用移动数据网络（下载前确认） */
+    fun isMobileNetwork(): Boolean = false
+
+    /** 把安装弹窗最小化到下载小窗 */
+    fun minimize() = Unit
+
+    /** 标记安装结果已经提示过 */
+    fun markResultNotified() = Unit
+
+    /** 在平台的文件浏览器里打开版本目录；不支持的平台为空操作 */
+    fun openFolder(versionId: String) = Unit
+
+    /** 是否支持安装（iOS 只读时为 false） */
+    fun supportsInstall(): Boolean = true
+}
+
+object VerseVersionInstallProvider {
+    var service: VerseVersionInstallService? = null
+}
