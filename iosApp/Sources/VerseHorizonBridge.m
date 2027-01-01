@@ -163,6 +163,16 @@ static NSString *const kDerivedUrl = @"https://verselauncher.cn/download/horizon
         return;
     }
     NSLog(@"[Horizon] 进入游戏循环 home=%@", home);
+    // 宿主 App 的 didFinishLaunching / didBecomeActive 早已发过，winit 的观察者收不到：
+    // 必须在 start 之前把「补发」排进主队列，start 里 CFRunLoop 开跑后才会派发。
+    // 关键点：异步派发让 App::resumed → Renderer::new 跑在一个新的主队列 block 上，
+    // 栈很浅；若同步 post，渲染器初始化会嵌在通知回调里，直接踩爆主线程栈保护页。
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+        UIApplication *app = UIApplication.sharedApplication;
+        [center postNotificationName:UIApplicationDidFinishLaunchingNotification object:app];
+        [center postNotificationName:UIApplicationDidBecomeActiveNotification object:app];
+    });
     int code = horizon_ios_start(home.fileSystemRepresentation);
     NSLog(@"[Horizon] 游戏循环结束 code=%d", code);
 }

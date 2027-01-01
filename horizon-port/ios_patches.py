@@ -172,10 +172,6 @@ PATCHES = [
     # winit 假设自己就是 App 入口（先断言没有任何 UIApplication，再自己调 UIApplicationMain）。
     # 我们的启动器是 Compose 壳，UIApplicationMain 早就跑过了，原样调用会 panic。
     (WIT_EL,
-     r"""use objc2::{msg_send_id, ClassType};""",
-     r"""use objc2::{msg_send, msg_send_id, ClassType};""",
-     "嵌入式补丁要用 msg_send! 手动补发 UIKit 通知"),
-    (WIT_EL,
      r'''        let application: Option<Retained<UIApplication>> =
             unsafe { msg_send_id![UIApplication::class(), sharedApplication] };
         assert!(
@@ -187,7 +183,7 @@ PATCHES = [
      r'''        let application: Option<Retained<UIApplication>> =
             unsafe { msg_send_id![UIApplication::class(), sharedApplication] };
         // 嵌入式宿主（Compose 启动器）：本进程已调用过 UIApplicationMain，winit 不能再当 App 入口，
-        // 否则会 panic。这里改成「跳过 UIApplicationMain + 补发生命周期通知 + 嵌套驱动主 run loop」。
+        // 否则会 panic。这里改成「跳过 UIApplicationMain，由宿主驱动主 run loop」。
         let embedded = application.is_some();''',
      "宿主 App 已启动时不再 panic，转为嵌入式运行"),
     (WIT_EL,
@@ -203,24 +199,9 @@ PATCHES = [
         };
         unreachable!()''',
      r'''        if embedded {
-            // 宿主已经启动过：didFinishLaunching / didBecomeActive 早就发完，winit 的观察者收不到，
-            // 手动补发一遍，让它走自己的「建窗口 + Resumed」流程；随后用嵌套 run loop 维持游戏循环。
-            if let Some(app) = application {
-                let center: Retained<NSNotificationCenter> =
-                    unsafe { msg_send_id![NSNotificationCenter::class(), defaultCenter] };
-                // extern static 只能在 unsafe 里取
-                let names = unsafe {
-                    [
-                        UIApplicationDidFinishLaunchingNotification,
-                        UIApplicationDidBecomeActiveNotification,
-                    ]
-                };
-                for name in names {
-                    unsafe {
-                        let _: () = msg_send![&center, postNotificationName: name, object: &*app];
-                    }
-                }
-            }
+            // 宿主已启动：不调 UIApplicationMain，直接驱动已有主 run loop。
+            // 生命周期通知由宿主（VerseHorizonBridge）异步补发，避免渲染器初始化
+            // 嵌在通知回调里把主线程栈压爆（KERN_PROTECTION_FAILURE）。
             extern "C" {
                 fn CFRunLoopRun();
             }
@@ -238,7 +219,7 @@ PATCHES = [
             )
         };
         unreachable!()''',
-     "嵌入式分支：补发 UIKit 生命周期通知并用 CFRunLoopRun 维持游戏循环"),
+     "嵌入式分支：只驱动 CFRunLoop，生命周期事件交给宿主异步补发"),
 ]
 
 
