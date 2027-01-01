@@ -1,5 +1,6 @@
 #import <UIKit/UIKit.h>
 #import <QuartzCore/QuartzCore.h>
+#import <CommonCrypto/CommonDigest.h>
 
 #import "AFNetworking.h"
 #import "LauncherNavigationController.h"
@@ -277,8 +278,102 @@ static NSString *verseRendererForVersion(NSString *versionId) {
     [PLProfiles updateCurrent];
 }
 
-- (void)startDownload:(NSString *)versionId {
-    // 同一时间只保留一个下载任务，先安全清理上一次的 KVO 观察
+/// 该版本在清单里的原始下载地址与 sha1（清单 v2 两者都有）
+- (NSString *)manifestField:(NSString *)field forVersion:(NSString *)versionId {
+    for (NSDictionary *item in remoteVersionList) {
+        if (![item isKindOfClass:NSDictionary.class]) continue;
+        if (![item[@"id"] isEqual:versionId]) continue;
+        id value = item[field];
+        if ([value isKindOfClass:NSString.class]) return value;
+    }
+    return nil;
+}
+
+- (NSString *)sha1HexOf:(NSData *)data {
+    unsigned char digest[CC_SHA1_DIGEST_LENGTH];
+    CC_SHA1(data.bytes, (CC_LONG)data.length, digest);
+    NSMutableString *hex = [NSMutableString stringWithCapacity:CC_SHA1_DIGEST_LENGTH * 2];
+    for (int i = 0; i < CC_SHA1_DIGEST_LENGTH; i++) {
+        [hex appendFormat:@"%02x", digest[i]];
+    }
+    return hex;
+}
+
+/// 同步取一个 URL 的原始字节（失败返回 nil）。只在后台线程调用。
+- (NSData *)syncGet:(NSString *)url {
+    AFHTTPSessionManager *manager = [AFHTTPSessionManager manager];
+    manager.responseSerializer = [AFHTTPResponseSerializer serializer];
+    manager.responseSerializer.acceptableContentTypes = nil;
+    __block NSData *result = nil;
+    dispatch_semaphore_t sema = dispatch_semaphore_create(0);
+    [manager GET:url parameters:nil headers:nil progress:nil
+         success:^(NSURLSessionTask *task, id responseObject) {
+        if ([responseObject isKindOfClass:NSData.class]) {
+            result = responseObject;
+        }
+        dispatch_semaphore_signal(sema);
+    } failure:^(NSURLSessionTask *task, NSError *error) {
+        dispatch_semaphore_signal(sema);
+    }];
+    dispatch_semaphore_wait(sema, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(25 * NSEC_PER_SEC)));
+    return result;
+}
+
+/// 版本 json 的兜底获取：手机侧 piston-meta 常常解析失败，bmclapi 的 /version/<id>/json
+/// 又会 302 到已废弃的 mcsw.io。这里按「清单 URL → bmclapi 固定路径 → 官方 launchermeta」
+/// 依次尝试，成功后直接落盘，MCDL 随后看到文件已存在就会跳过自己那次下载。
+- (void)prefetchVersionJson:(NSString *)versionId {
+    if (versionId.length == 0) return;
+    NSString *gameDir = getenv("GAME_DIR") ? @(getenv("GAME_DIR")) : nil;
+    if (gameDir.length == 0) return;
+    NSString *dir = [gameDir stringByAppendingPathComponent:
+                     [@"versions" stringByAppendingPathComponent:versionId]];
+    NSString *path = [dir stringByAppendingPathComponent:
+                      [versionId stringByAppendingString:@".json"]];
+    NSString *expected = [self manifestField:@"sha1" forVersion:versionId];
+    NSData *existing = [NSData dataWithContentsOfFile:path];
+    if (existing.length > 0 &&
+        (expected.length == 0 || [[self sha1HexOf:existing] isEqualToString:expected])) {
+        return;
+    }
+    NSMutableArray<NSString *> *candidates = [NSMutableArray array];
+    NSString *fromManifest = [self manifestField:@"url" forVersion:versionId];
+    if (fromManifest.length > 0) [candidates addObject:fromManifest];
+    [candidates addObject:[NSString stringWithFormat:
+        @"https://bmclapi2.bangbang93.com/version/%@/json", versionId]];
+    if (expected.length > 0) {
+        [candidates addObject:[NSString stringWithFormat:
+            @"https://launchermeta.mojang.com/v1/packages/%@/%@.json", expected, versionId]];
+    }
+    for (NSString *url in candidates) {
+        NSData *data = [self syncGet:url];
+        if (data.length == 0) {
+            NSLog(@"[VerseEngine] version json: empty from %@", url);
+            continue;
+        }
+        id json = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+        if (![json isKindOfClass:NSDictionary.class]) {
+            NSLog(@"[VerseEngine] version json: not json from %@", url);
+            continue;
+        }
+        if (expected.length > 0 && ![[self sha1HexOf:data] isEqualToString:expected]) {
+            NSLog(@"[VerseEngine] version json: sha1 mismatch from %@", url);
+            continue;
+        }
+        [NSFileManager.defaultManager createDirectoryAtPath:dir
+                                withIntermediateDirectories:YES
+                                                 attributes:nil
+                                                      error:nil];
+        if ([data writeToFile:path atomically:YES]) {
+            NSLog(@"[VerseEngine] version json prefetched from %@ (%lu B)",
+                  url, (unsigned long)data.length);
+            return;
+        }
+    }
+    NSLog(@"[VerseEngine] version json prefetch failed for %@", versionId);
+}
+
+- (void)startDownload:(NSString *)versionId {    // 同一时间只保留一个下载任务，先安全清理上一次的 KVO 观察
     [self stopObservingProgress];
     self.task = nil;
 
@@ -303,6 +398,8 @@ static NSString *verseRendererForVersion(NSString *versionId) {
     };
 
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        // 先把版本 json 拿到手（手机侧 piston-meta 常解析失败），否则 MCDL 一定在第一步就报错
+        [weakSelf prefetchVersionJson:versionId];
         [weakTask downloadVersion:@{@"id": versionId, @"type": @"custom"}];
         dispatch_async(dispatch_get_main_queue(), ^{
             if (weakTask == nil || weakSelf.task != weakTask) {
