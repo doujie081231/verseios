@@ -726,6 +726,84 @@ object VerseJavaProvider {
     var service: VerseJavaService? = null
 }
 
+/**
+ * 启动器设置（全局）的展示模型：与安卓 `SettingsScreen` 的「启动设置」子页逐字段对应。
+ *
+ * 平台适配器负责把它读写到各自的持久化键上；未接入的字段保持默认值即可。
+ */
+data class VerseSettingsUi(
+    /** 忽略刘海屏（全屏） */
+    val ignoreNotch: Boolean = false,
+    /** VerseX 渲染器开关（安卓侧暂不可用，仅展示） */
+    val versexRenderer: Boolean = false,
+    /** VerseX 渲染管线缓存 */
+    val versexPipelineCache: Boolean = true,
+    /** 图形 API：default / opengl / vulkan */
+    val graphicsBackend: String = "default",
+    /** Vulkan 驱动器：system / turnip */
+    val vkDriver: String = "system",
+    val notCheckGame: Boolean = false,
+    val debugLog: Boolean = false,
+    val requestMicPermission: Boolean = true,
+    val showSnapshots: Boolean = false,
+    /** 启动器可见性：keep / hide / close */
+    val launcherVisibility: String = "keep",
+    val windowTitle: String = "Minecraft",
+    val keepScreenOn: Boolean = true,
+    val showFps: Boolean = false,
+    val autoSetChinese: Boolean = true,
+    val fullscreen: Boolean = true,
+    /** 启动器沉浸式全屏 */
+    val launcherFullScreen: Boolean = false,
+    /** 游戏窗口宽高（字符串，允许用户手输） */
+    val gameWidth: String = "1280",
+    val gameHeight: String = "720",
+    /** 渲染分辨率比例：100 / 85 / 70 / 55 */
+    val renderScalePercent: Int = 100,
+    val renderer: String = "",
+    val javaVersion: String = "17",
+    val gcType: String = "G1GC",
+    /** 最大内存（MB），安卓原版滑杆范围 2048..12288 */
+    val maxMemoryMb: Float = 4096f,
+    val customJvmArgs: String = "",
+    /** 启动方式：pojav / boat */
+    val launchMethod: String = "pojav",
+    /** 下载源：bmclapi / official / mojang */
+    val downloadSource: String = "bmclapi"
+)
+
+/** 游戏目录信息（安卓可迁移到应用专属外部目录；iOS 沙盒无此概念） */
+data class VerseGameDirUi(
+    val path: String = "",
+    /** 是否位于「文件管理器可见」的外部目录 */
+    val accessible: Boolean = false,
+    val hint: String = ""
+)
+
+interface VerseSettingsService {
+    fun load(): VerseSettingsUi = VerseSettingsUi()
+    fun save(settings: VerseSettingsUi) = Unit
+    /** 可用渲染器（库存在 + 已装插件）；空表示平台不提供切换 */
+    fun rendererOptions(): List<Pair<String, String>> = emptyList()
+    /** 是否支持导入渲染器插件 APK */
+    fun supportsRendererPluginImport(): Boolean = false
+    fun importRendererPlugin(onResult: (Boolean, String?) -> Unit) =
+        onResult(false, "当前平台不支持导入渲染器插件")
+    fun gameDir(): VerseGameDirUi = VerseGameDirUi()
+    /** 是否支持把游戏目录迁移到可访问目录 */
+    fun supportsGameDirMigration(): Boolean = false
+    fun migrateGameDir(
+        onProgress: (percent: Int, copied: Int, total: Int, currentName: String) -> Unit,
+        onResult: (Boolean, String?) -> Unit
+    ) = onResult(false, "当前平台不支持迁移游戏目录")
+    /** 打开平台的 Java 运行时管理页 */
+    fun openJavaSettings() = Unit
+}
+
+object VerseSettingsProvider {
+    var service: VerseSettingsService? = null
+}
+
 /** 联机页平台能力：网络信息 + 多人联机开关 + 日志导出 */
 interface VerseLanService {
     fun localIps(): List<String>

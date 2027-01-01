@@ -22,6 +22,10 @@ import com.verse.explorer.app.ui.buildCleanupPlan
 import com.verse.explorer.app.ui.host.VerseFeedbackLog
 import com.verse.explorer.app.ui.host.VerseFeedbackProvider
 import com.verse.explorer.app.ui.host.VerseFeedbackService
+import com.verse.explorer.app.ui.host.VerseGameDirUi
+import com.verse.explorer.app.ui.host.VerseSettingsProvider
+import com.verse.explorer.app.ui.host.VerseSettingsService
+import com.verse.explorer.app.ui.host.VerseSettingsUi
 import com.verse.explorer.app.ui.host.VerseHorizonProvider
 import com.verse.explorer.app.ui.host.VerseHorizonService
 import com.verse.explorer.app.ui.host.VerseInstalledVersionProvider
@@ -144,6 +148,7 @@ internal fun installAndroidHostServices(context: Context) {
     VerseLoaderInstallProvider.service = AndroidLoaderInstallService(appContext)
     VerseJavaProvider.service = AndroidJavaService(appContext)
     VerseFeedbackProvider.service = AndroidFeedbackService(appContext)
+    VerseSettingsProvider.service = AndroidSettingsService(appContext)
     installRemoteImageLoader(appContext)
 }
 
@@ -197,6 +202,12 @@ internal object AndroidHostPickerBridge {
 
     /** 反馈页选择截图/视频：壳弹系统照片选择器，把选中的 Uri 列表交回 */
     var pickFeedbackMedia: (((List<Uri>) -> Unit) -> Unit)? = null
+
+    /** 设置页「Java 运行时管理」入口：跳到 Java 管理页（导航只能由界面层执行） */
+    var openJavaSettings: (() -> Unit)? = null
+
+    /** 设置页导入渲染器插件（APK 安装器）：把结果 (是否已开始安装, 提示) 交回 */
+    var pickRendererPlugin: (((Boolean, String?) -> Unit) -> Unit)? = null
 
     /** 存档导入：壳弹系统选择器 */
     var onPickWorldFile: ((String, (Uri?) -> Unit) -> Unit)? = null
@@ -1987,6 +1998,165 @@ internal class AndroidFeedbackService(private val context: Context) : VerseFeedb
             }
         }.getOrNull()
         return queried ?: uri.lastPathSegment ?: "attachment"
+    }
+}
+
+/**
+ * 启动器设置页的安卓实现：字段全部读写 [SettingsRepository] 的同名键，
+ * 仅对带副作用的项（忽略刘海、启动器全屏）做差异应用，避免每次编辑都重建窗口。
+ */
+internal class AndroidSettingsService(private val context: Context) : VerseSettingsService {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    override fun load(): VerseSettingsUi = VerseSettingsUi(
+        ignoreNotch = com.verse.explorer.app.ui.DisplayNotch.ignoreNotch,
+        versexRenderer = SettingsRepository.getVersexRenderer(),
+        versexPipelineCache = SettingsRepository.getVersexPipelineCache(),
+        graphicsBackend = SettingsRepository.getGraphicsBackend(),
+        vkDriver = if (SettingsRepository.getVkDriverSystem()) "system" else "turnip",
+        notCheckGame = SettingsRepository.getNotCheckGame(),
+        debugLog = SettingsRepository.getDebugLog(),
+        requestMicPermission = SettingsRepository.getRequestMicPermission(),
+        // 原版「显示快照版本」只是页面内开关，未持久化：这里保持一致，重新进页面即复位
+        showSnapshots = false,
+        launcherVisibility = SettingsRepository.getLauncherVisibility(),
+        windowTitle = SettingsRepository.getWindowTitle(),
+        keepScreenOn = SettingsRepository.getKeepScreenOn(),
+        showFps = SettingsRepository.getShowFps(),
+        autoSetChinese = SettingsRepository.isAutoSetChinese(),
+        fullscreen = SettingsRepository.getFullscreen(),
+        launcherFullScreen = com.verse.explorer.app.data.VersePersonalization.launcherFullScreen,
+        gameWidth = SettingsRepository.getGameWidth().toString(),
+        gameHeight = SettingsRepository.getGameHeight().toString(),
+        renderScalePercent = (com.tungsten.fcl.setting.MenuSetting.windowScale * 100).toInt().coerceIn(25, 300),
+        renderer = SettingsRepository.getRenderer(),
+        javaVersion = SettingsRepository.getJavaVersion(),
+        gcType = SettingsRepository.getGcType(),
+        maxMemoryMb = SettingsRepository.getMaxMemory().toFloat(),
+        customJvmArgs = SettingsRepository.getCustomJvmArgs(),
+        launchMethod = SettingsRepository.getLaunchMethod(),
+        downloadSource = SettingsRepository.getDownloadSource()
+    )
+
+    override fun save(settings: VerseSettingsUi) {
+        val cur = load()
+
+        if (settings.ignoreNotch != cur.ignoreNotch) {
+            // 只改存储与配置；窗口模式由 MainActivity 的 LaunchedEffect 在下次重建时应用
+            com.verse.explorer.app.ui.DisplayNotch.updateIgnoreNotch(settings.ignoreNotch)
+        }
+        if (settings.launcherFullScreen != cur.launcherFullScreen) {
+            com.verse.explorer.app.data.VersePersonalization.applyLauncherFullScreen(settings.launcherFullScreen)
+        }
+        if (settings.versexPipelineCache != cur.versexPipelineCache) {
+            SettingsRepository.setVersexPipelineCache(settings.versexPipelineCache)
+        }
+        if (settings.graphicsBackend != cur.graphicsBackend) {
+            SettingsRepository.setGraphicsBackend(settings.graphicsBackend)
+        }
+        if (settings.vkDriver != cur.vkDriver) {
+            SettingsRepository.setVkDriverSystem(settings.vkDriver == "system")
+        }
+        if (settings.notCheckGame != cur.notCheckGame) SettingsRepository.setNotCheckGame(settings.notCheckGame)
+        if (settings.debugLog != cur.debugLog) SettingsRepository.setDebugLog(settings.debugLog)
+        if (settings.requestMicPermission != cur.requestMicPermission) {
+            SettingsRepository.setRequestMicPermission(settings.requestMicPermission)
+        }
+        if (settings.showSnapshots != cur.showSnapshots) {
+            // 原版不持久化：这里也不写存储（见 load 的说明）
+        }
+        if (settings.launcherVisibility != cur.launcherVisibility) {
+            SettingsRepository.setLauncherVisibility(settings.launcherVisibility)
+        }
+        if (settings.windowTitle != cur.windowTitle) SettingsRepository.setWindowTitle(settings.windowTitle)
+        if (settings.keepScreenOn != cur.keepScreenOn) SettingsRepository.setKeepScreenOn(settings.keepScreenOn)
+        if (settings.showFps != cur.showFps) SettingsRepository.setShowFps(settings.showFps)
+        if (settings.autoSetChinese != cur.autoSetChinese) SettingsRepository.setAutoSetChinese(settings.autoSetChinese)
+        if (settings.fullscreen != cur.fullscreen) SettingsRepository.setFullscreen(settings.fullscreen)
+        if (settings.gameWidth != cur.gameWidth) {
+            settings.gameWidth.toIntOrNull()?.let { SettingsRepository.setGameWidth(it) }
+        }
+        if (settings.gameHeight != cur.gameHeight) {
+            settings.gameHeight.toIntOrNull()?.let { SettingsRepository.setGameHeight(it) }
+        }
+        if (settings.renderScalePercent != cur.renderScalePercent) {
+            com.tungsten.fcl.setting.MenuSetting.windowScale = settings.renderScalePercent / 100.0
+        }
+        if (settings.renderer != cur.renderer && settings.renderer.isNotBlank()) {
+            SettingsRepository.setRenderer(settings.renderer)
+        }
+        if (settings.javaVersion != cur.javaVersion) SettingsRepository.setJavaVersion(settings.javaVersion)
+        if (settings.gcType != cur.gcType) SettingsRepository.setGcType(settings.gcType)
+        if (settings.maxMemoryMb != cur.maxMemoryMb) {
+            SettingsRepository.setMaxMemory(settings.maxMemoryMb.toInt())
+        }
+        if (settings.customJvmArgs != cur.customJvmArgs) SettingsRepository.setCustomJvmArgs(settings.customJvmArgs)
+        if (settings.launchMethod != cur.launchMethod) SettingsRepository.setLaunchMethod(settings.launchMethod)
+        if (settings.downloadSource != cur.downloadSource) SettingsRepository.setDownloadSource(settings.downloadSource)
+    }
+
+    override fun rendererOptions(): List<Pair<String, String>> = runCatching {
+        kotlinx.coroutines.runBlocking(Dispatchers.IO) {
+            com.verse.explorer.launcher.renderer.RendererPluginManager.load(context, force = true)
+            com.verse.explorer.launcher.renderer.RendererManager.availableRenderers(context)
+                .map { cfg -> cfg.id to cfg.displayLabel() }
+        }
+    }.getOrDefault(emptyList())
+
+    override fun supportsRendererPluginImport(): Boolean = true
+
+    override fun importRendererPlugin(onResult: (Boolean, String?) -> Unit) {
+        val picker = AndroidHostPickerBridge.pickRendererPlugin
+        if (picker == null) {
+            onResult(false, "当前界面暂不支持选择文件")
+            return
+        }
+        picker { ok, message -> onResult(ok, message) }
+    }
+
+    override fun gameDir(): VerseGameDirUi {
+        val dir = GameConfig.getGameDir(context)
+        val externalRoot = runCatching { GameConfig.getExternalGameDir(context).absolutePath }.getOrDefault("")
+        val accessible = externalRoot.isNotBlank() && dir.absolutePath.startsWith(externalRoot)
+        return VerseGameDirUi(
+            path = dir.absolutePath,
+            accessible = accessible,
+            hint = if (accessible) {
+                "位于应用专属外部目录，MT 管理器等工具可直接进入，可自行放入 mod、取出存档"
+            } else {
+                "位于应用私有目录，文件管理器看不到。迁移到可访问目录后即可直接管理文件"
+            }
+        )
+    }
+
+    override fun supportsGameDirMigration(): Boolean = true
+
+    override fun migrateGameDir(
+        onProgress: (percent: Int, copied: Int, total: Int, currentName: String) -> Unit,
+        onResult: (Boolean, String?) -> Unit
+    ) {
+        scope.launch {
+            val from = GameConfig.getGameDir(context)
+            val target = java.io.File(GameConfig.getExternalGameDir(context).absolutePath)
+            val result = com.verse.explorer.core.config.GameDirMigrator.migrate(
+                from = from,
+                to = target,
+                isCancelled = { false },
+                onProgress = { snapshot ->
+                    onProgress(snapshot.percent, snapshot.copiedFiles, snapshot.totalFiles, snapshot.currentName)
+                }
+            )
+            result.onSuccess {
+                onResult(true, null)
+            }.onFailure {
+                onResult(false, "迁移失败：${it.message}")
+            }
+        }
+    }
+
+    override fun openJavaSettings() {
+        AndroidHostPickerBridge.openJavaSettings?.invoke()
     }
 }
 
