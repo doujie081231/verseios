@@ -10,6 +10,7 @@ on:
       - "VerseShared/**"
       - "iosApp/**"
       - "rust/**"
+      - "horizon-port/**"
       - "patches/**"
       - "third_party/Amethyst-iOS"
       - ".github/workflows/ios.yml"
@@ -307,4 +308,4 @@ jobs:
           path: out/VerseIOS-unsigned.ipa
           if-no-files-found: error
 
-# 触发说明：仅改 horizon-port/** 不会触发本流水线，改动 winit 补丁时需同时动本文件
+# 触发说明：horizon-port/** 已在 paths 里，改 winit/Rust 引擎补丁会直接重建 iOS 包
