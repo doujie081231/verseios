@@ -1,16 +1,25 @@
-package com.verse.explorer.app.ui
+package com.verse.explorer.app.ui.host
 
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -21,152 +30,109 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Upload
-import androidx.compose.material3.Icon
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.verse.explorer.core.data.account.CapeRepository
-import com.verse.explorer.core.data.account.DefaultSkinRepository
-import com.verse.explorer.core.data.account.MsSkinRepository
-import com.verse.explorer.core.data.account.SkinHeadCrop
-import com.verse.explorer.core.data.account.SkinUploadRepository
-import com.verse.explorer.app.skin.SkinFigureRenderer
-import com.verse.explorer.app.ui.components.FCLSkinViewer
 import com.verse.explorer.app.ui.components.PcButton
 import com.verse.explorer.app.ui.components.PcButtonVariant
+import com.verse.explorer.app.ui.components.RoseLoader
 import com.verse.explorer.app.ui.components.navButtonAvoid
+import com.verse.explorer.app.ui.copyToClipboard
 import com.verse.explorer.app.ui.theme.VerseColors
-import com.verse.explorer.app.viewmodel.AccountsViewModel
-import com.verse.explorer.core.account.Account
-import com.verse.explorer.core.account.AccountType
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.io.File
+import kotlin.math.roundToInt
 
+/** 账户类型文案：与安卓原版（以及共享账户页）逐字一致 */
+private fun detailTypeLabel(type: String): String = when (type) {
+    "microsoft" -> "微软账户"
+    "authlib" -> "外置登录"
+    else -> "离线账户"
+}
+
+/**
+ * 账户详情页（等价迁移 Android 的 AccountDetailContent）。
+ *
+ * 左栏皮肤 3D 预览（可拖动旋转、预览底色可切）+ 右栏账户信息、皮肤库入口、
+ * 皮肤 / 披风管理与「切换到此账户 / 刷新皮肤 / 登出」。
+ * 平台能力全部走 [VerseAccountDetailProvider]：未接入的平台（iOS）只显示只读信息，
+ * 皮肤与披风的编辑区块整块隐藏。
+ */
 @Composable
-fun AccountDetailContent(
-    account: Account,
+fun VerseAccountDetailPage(
+    account: VerseAccountUi,
     onBack: () -> Unit,
     onSelect: () -> Unit,
     onDelete: () -> Unit,
-    onRefreshSkin: () -> Unit,
-    onOpenSkinLibrary: () -> Unit,
-    viewModel: AccountsViewModel,
+    /** 皮肤库入口：默认交给平台的 [VerseAccountService.openSkinLibrary] */
+    onOpenSkinLibrary: () -> Unit = { VerseAccountProvider.service?.openSkinLibrary() },
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
-    val clipboardManager = LocalClipboardManager.current
+    val service = VerseAccountDetailProvider.service
+    val capabilities = remember(service) {
+        runCatching { service?.capabilities() }.getOrNull() ?: VerseAccountDetailCapabilities()
+    }
     val scope = rememberCoroutineScope()
-    val selectedAccount by viewModel.selectedAccount.collectAsState()
-    val isSelected = account.id == selectedAccount?.id
 
+    var detail by remember(account.id) { mutableStateOf(VerseAccountDetailUi()) }
+    var reloadTick by remember(account.id) { mutableIntStateOf(0) }
+    var loading by remember(account.id) { mutableStateOf(service != null) }
+
+    // 预览底色（原版默认白底）与模型自转
     var background by remember { mutableStateOf("white") }
     var autoRotate by remember { mutableStateOf(false) }
 
-    // 本地披风库状态（离线/微软账户共用；披风仅用于 3D 模型与卡片预览展示）
-    var capes by remember(account.id) { mutableStateOf<List<CapeRepository.Cape>>(emptyList()) }
-    var selectedCapeId by remember(account.id) { mutableStateOf("") }
-    var capeVersion by remember(account.id) { mutableIntStateOf(0) }
-    var capeBusy by remember { mutableStateOf(false) }
+    // 微软账户：导入皮肤的模型选择（经典 / 纤细）
+    var importModel by remember(account.id) { mutableStateOf("default") }
+    var skinBusy by remember(account.id) { mutableStateOf(false) }
+    var skinMessage by remember(account.id) { mutableStateOf<String?>(null) }
+    var applyingSkinId by remember(account.id) { mutableStateOf<String?>(null) }
+    var capeBusy by remember(account.id) { mutableStateOf(false) }
 
-    LaunchedEffect(account.id) {
-        capes = CapeRepository.list(context, account.id)
-        selectedCapeId = CapeRepository.selected(context, account.id)?.id.orEmpty()
+    LaunchedEffect(account.id, reloadTick) {
+        val svc = service ?: return@LaunchedEffect
+        loading = true
+        detail = runCatching { svc.load(account.id) }.getOrDefault(VerseAccountDetailUi())
+        loading = false
     }
 
-    val capePickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
-    ) { uri ->
-        if (uri != null) {
-            scope.launch {
-                capeBusy = true
-                val capeId = CapeRepository.import(context, account.id, uri)
-                if (capeId != null) {
-                    CapeRepository.select(context, account.id, capeId)
-                    capes = CapeRepository.list(context, account.id)
-                    selectedCapeId = capeId
-                    capeVersion++
-                    SkinFigureRenderer.clearCache()
-                    Toast.makeText(context, "披风已装备", Toast.LENGTH_SHORT).show()
-                } else {
-                    Toast.makeText(context, "披风导入失败", Toast.LENGTH_SHORT).show()
-                }
-                capeBusy = false
-            }
-        }
+    val isMicrosoft = account.type == "microsoft"
+    val isOffline = account.type == "offline"
+    val typeLabel = detailTypeLabel(account.type)
+    val canFetchCape = remember(service, account.id) {
+        runCatching { service?.canFetchOfficialCape(account.id) }.getOrNull() == true
     }
 
-    // 微软本地皮肤库状态
-    var msSkins by remember(account.id) { mutableStateOf<List<MsSkinRepository.MsSkin>>(emptyList()) }
-    var msSkinLoading by remember { mutableStateOf(false) }
-    var msSkinMessage by remember { mutableStateOf<String?>(null) }
-    var msApplyingSkinId by remember { mutableStateOf<String?>(null) }
-    var msImportingModel by remember { mutableStateOf("default") }
-
-    LaunchedEffect(account.id) {
-        if (account.type == AccountType.MICROSOFT) {
-            msSkins = MsSkinRepository.list(context, account.id)
-        }
+    fun reload() {
+        reloadTick++
     }
 
-    val msSkinPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
-    ) { uri ->
-        if (uri != null) {
-            scope.launch {
-                msSkinLoading = true
-                msSkinMessage = null
-                val skin = MsSkinRepository.import(context, account.id, uri, msImportingModel, "")
-                msSkinLoading = false
-                if (skin != null) {
-                    msSkins = MsSkinRepository.list(context, account.id)
-                    Toast.makeText(context, "已导入到本地皮肤库", Toast.LENGTH_SHORT).show()
-                } else {
-                    Toast.makeText(context, "皮肤导入失败", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
-    }
-
-    val skinPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
-    ) { uri ->
-        if (uri != null) {
-            scope.launch {
-                val fileName = SkinUploadRepository.saveSkin(context, uri, account.id)
-                if (fileName != null) {
-                    viewModel.updateAccountSkin(account.id, fileName, "default")
-                } else {
-                    Toast.makeText(context, "皮肤保存失败", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
-    }
-
-    val typeLabel = when (account.type) {
-        AccountType.MICROSOFT -> "微软账户"
-        AccountType.AUTHLIB -> "外置登录"
-        AccountType.OFFLINE -> "离线账户"
-    }
-
-    Box(modifier = modifier.fillMaxSize()) {
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        // 侧栏在原版固定 420dp；窄窗口（iOS 手机竖屏）按比例收窄，避免预览区被挤没
+        val railWidth = minOf(420.dp, maxWidth * 0.7f)
         Row(modifier = Modifier.fillMaxSize()) {
             Box(
                 modifier = Modifier
@@ -174,13 +140,20 @@ fun AccountDetailContent(
                     .fillMaxHeight()
                     .background(if (background == "black") Color.Black else Color.White)
             ) {
-                FCLSkinViewer(
-                    account = account,
-                    background = if (background == "black") Color.Black else Color.White,
-                    autoRotate = autoRotate,
-                    capeVersion = capeVersion,
-                    modifier = Modifier.fillMaxSize()
-                )
+                val skin = detail.skin
+                if (skin != null) {
+                    MinecraftSkin3D(
+                        skin = skin,
+                        modifier = Modifier.fillMaxSize(),
+                        autoRotate = autoRotate
+                    )
+                } else if (loading) {
+                    RoseLoader(
+                        modifier = Modifier.align(Alignment.Center).size(28.dp),
+                        size = 28.dp,
+                        color = VerseColors.PcAccent
+                    )
+                }
                 Row(
                     modifier = Modifier.align(Alignment.TopEnd).padding(16.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -192,7 +165,7 @@ fun AccountDetailContent(
 
             Column(
                 modifier = Modifier
-                    .width(420.dp)
+                    .width(railWidth)
                     .fillMaxHeight()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 24.dp, vertical = 20.dp)
@@ -245,7 +218,7 @@ fun AccountDetailContent(
                 Spacer(Modifier.height(8.dp))
 
                 // 皮肤库入口放在详情侧栏里：换肤路径变成「账户 → 详情 → 皮肤库」，
-                // 比原先在账户页底部单独摆一个按钮更贴近「这是给这个账号换肤」的语义
+                // 比在账户页底部单独摆一个按钮更贴近「这是给这个账号换肤」的语义
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = VerseColors.PcBgCard,
@@ -295,18 +268,28 @@ fun AccountDetailContent(
                         IconButton(
                             onClick = {
                                 if (account.uuid.isNotEmpty()) {
-                                    clipboardManager.setText(AnnotatedString(account.uuid))
-                                    Toast.makeText(context, "UUID 已复制", Toast.LENGTH_SHORT).show()
+                                    copyToClipboard(account.uuid)
+                                    service?.toast("UUID 已复制")
                                 }
                             },
                             modifier = Modifier.size(30.dp)
                         ) {
-                            Icon(Icons.Filled.ContentCopy, "复制 UUID", Modifier.size(15.dp), VerseColors.PcTextSecondary)
+                            Icon(
+                                Icons.Filled.ContentCopy,
+                                "复制 UUID",
+                                Modifier.size(15.dp),
+                                VerseColors.PcTextSecondary
+                            )
                         }
                     }
                 }
                 DetailField(label = "账户类型") {
-                    Text(typeLabel, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = VerseColors.PcTextPrimary)
+                    Text(
+                        typeLabel,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = VerseColors.PcTextPrimary
+                    )
                 }
 
                 Spacer(Modifier.height(16.dp))
@@ -342,8 +325,8 @@ fun AccountDetailContent(
 
                 Spacer(Modifier.height(16.dp))
 
-                if (account.type == AccountType.OFFLINE) {
-                    Text("皮肤", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = VerseColors.PcTextMuted, letterSpacing = 0.6.sp)
+                if (isOffline && capabilities.uploadOfflineSkin) {
+                    SectionLabel("皮肤")
                     Spacer(Modifier.height(8.dp))
                     // 内置默认皮肤选择卡片已移除：离线头像跟随所选皮肤，未上传时展示默认皮肤头像
                     Row(
@@ -352,15 +335,27 @@ fun AccountDetailContent(
                     ) {
                         PcButton(
                             text = "上传皮肤",
-                            onClick = { skinPickerLauncher.launch("image/png") },
+                            onClick = {
+                                if (skinBusy) return@PcButton
+                                skinBusy = true
+                                service?.uploadOfflineSkin(account.id) { ok, message ->
+                                    skinBusy = false
+                                    if (ok) {
+                                        reload()
+                                    } else {
+                                        service?.toast(message ?: "皮肤保存失败")
+                                    }
+                                }
+                            },
                             variant = PcButtonVariant.PRIMARY,
-                            icon = Icons.Filled.Upload
+                            icon = Icons.Filled.Upload,
+                            enabled = !skinBusy
                         )
                     }
                 }
 
-                if (account.type == AccountType.MICROSOFT) {
-                    Text("皮肤", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = VerseColors.PcTextMuted, letterSpacing = 0.6.sp)
+                if (isMicrosoft && (capabilities.importMicrosoftSkin || capabilities.applyMicrosoftSkin)) {
+                    SectionLabel("皮肤")
                     Spacer(Modifier.height(8.dp))
                     Text(
                         "导入的皮肤保存在本地，可应用到 Minecraft 官方（每分钟限一次）",
@@ -379,7 +374,7 @@ fun AccountDetailContent(
                         ) {
                             Text("模型", fontSize = 12.sp, color = VerseColors.PcTextSecondary)
                             listOf("default" to "经典", "slim" to "纤细").forEach { (model, label) ->
-                                val selected = msImportingModel == model
+                                val selected = importModel == model
                                 Surface(
                                     shape = RoundedCornerShape(6.dp),
                                     color = if (selected) VerseColors.PcAccent else VerseColors.PcBgTertiary,
@@ -387,7 +382,7 @@ fun AccountDetailContent(
                                     modifier = Modifier.clickable(
                                         interactionSource = remember { MutableInteractionSource() },
                                         indication = null
-                                    ) { msImportingModel = model }
+                                    ) { importModel = model }
                                 ) {
                                     Text(
                                         label,
@@ -400,10 +395,23 @@ fun AccountDetailContent(
                         }
                         PcButton(
                             text = "导入皮肤",
-                            onClick = { msSkinPickerLauncher.launch("image/*") },
+                            onClick = {
+                                if (skinBusy) return@PcButton
+                                skinBusy = true
+                                skinMessage = null
+                                service?.importMicrosoftSkin(account.id, importModel) { ok, message ->
+                                    skinBusy = false
+                                    if (ok) {
+                                        service?.toast("已导入到本地皮肤库")
+                                        reload()
+                                    } else {
+                                        service?.toast(message ?: "皮肤导入失败")
+                                    }
+                                }
+                            },
                             variant = PcButtonVariant.PRIMARY,
                             icon = Icons.Filled.Upload,
-                            enabled = !msSkinLoading
+                            enabled = !skinBusy && capabilities.importMicrosoftSkin
                         )
                     }
                     Text(
@@ -412,13 +420,13 @@ fun AccountDetailContent(
                         color = VerseColors.PcTextMuted
                     )
 
-                    if (msSkinMessage != null) {
+                    skinMessage?.let { message ->
                         Surface(
                             shape = RoundedCornerShape(6.dp),
                             color = VerseColors.PcAccent.copy(alpha = 0.08f)
                         ) {
                             Text(
-                                msSkinMessage.orEmpty(),
+                                message,
                                 fontSize = 12.sp,
                                 color = VerseColors.PcAccent,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
@@ -426,7 +434,7 @@ fun AccountDetailContent(
                         }
                     }
 
-                    if (msSkins.isEmpty()) {
+                    if (detail.skins.isEmpty()) {
                         Text(
                             "本地皮肤库为空，点击上方导入皮肤",
                             fontSize = 12.sp,
@@ -435,8 +443,7 @@ fun AccountDetailContent(
                             modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)
                         )
                     } else {
-                        msSkins.forEach { skin ->
-                            val previewFile = MsSkinRepository.getSkinFile(context, account.id, skin.id)
+                        detail.skins.forEach { skin ->
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
                                 color = VerseColors.PcBgTertiary,
@@ -446,14 +453,8 @@ fun AccountDetailContent(
                                     modifier = Modifier.fillMaxWidth().padding(10.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    val pf = previewFile
-                                    SkinFigureThumb(
-                                        load = {
-                                            if (pf != null && pf.exists()) {
-                                                runCatching { BitmapFactory.decodeFile(pf.absolutePath) }.getOrNull()
-                                            } else null
-                                        },
-                                        key = "ms|${account.id}|${skin.id}",
+                                    SkinHeadPreview(
+                                        skin = skin.skin,
                                         fallback = skin.name,
                                         modifier = Modifier
                                             .size(width = 52.dp, height = 72.dp)
@@ -475,7 +476,7 @@ fun AccountDetailContent(
                                             color = VerseColors.PcTextMuted
                                         )
                                     }
-                                    if (msApplyingSkinId == skin.id) {
+                                    if (applyingSkinId == skin.id) {
                                         Text(
                                             "应用中...",
                                             fontSize = 11.sp,
@@ -483,43 +484,42 @@ fun AccountDetailContent(
                                             modifier = Modifier.padding(horizontal = 6.dp)
                                         )
                                     } else {
-                                        PcButton(
-                                            text = "应用",
-                                            onClick = {
-                                                scope.launch {
-                                                    msApplyingSkinId = skin.id
-                                                    msSkinMessage = null
-                                                    val result = MsSkinRepository.apply(context, account, skin.id)
-                                                    msApplyingSkinId = null
-                                                    if (result.success) {
-                                                        if (result.skinUrl != null) {
-                                                            viewModel.updateAccountSkinUrl(account.id, result.skinUrl, skin.model)
-                                                        }
-                                                        msSkinMessage = "已应用到 Minecraft 官方"
-                                                        Toast.makeText(context, "皮肤已应用到 Minecraft 官方", Toast.LENGTH_SHORT).show()
-                                                    } else {
-                                                        msSkinMessage = result.error
-                                                        Toast.makeText(context, result.error ?: "应用失败", Toast.LENGTH_SHORT).show()
+                                        if (capabilities.applyMicrosoftSkin) {
+                                            PcButton(
+                                                text = "应用",
+                                                onClick = {
+                                                    applyingSkinId = skin.id
+                                                    skinMessage = null
+                                                    service?.applyMicrosoftSkin(account.id, skin.id) { ok, message ->
+                                                        applyingSkinId = null
+                                                        skinMessage = if (ok) "已应用到 Minecraft 官方" else message
+                                                        service?.toast(
+                                                            if (ok) "皮肤已应用到 Minecraft 官方"
+                                                            else (message ?: "应用失败")
+                                                        )
+                                                        if (ok) reload()
+                                                    }
+                                                },
+                                                variant = PcButtonVariant.OUTLINE,
+                                                modifier = Modifier.padding(end = 4.dp)
+                                            )
+                                        }
+                                        if (capabilities.deleteMicrosoftSkin) {
+                                            IconButton(onClick = {
+                                                service?.deleteMicrosoftSkin(account.id, skin.id) { ok, _ ->
+                                                    if (ok) {
+                                                        service?.toast("已删除")
+                                                        reload()
                                                     }
                                                 }
-                                            },
-                                            variant = PcButtonVariant.OUTLINE,
-                                            modifier = Modifier.padding(end = 4.dp)
-                                        )
-                                        IconButton(onClick = {
-                                            scope.launch {
-                                                if (MsSkinRepository.delete(context, account.id, skin.id)) {
-                                                    msSkins = MsSkinRepository.list(context, account.id)
-                                                    Toast.makeText(context, "已删除", Toast.LENGTH_SHORT).show()
-                                                }
+                                            }) {
+                                                Icon(
+                                                    Icons.Filled.Delete,
+                                                    contentDescription = "删除皮肤",
+                                                    tint = VerseColors.PcTextSecondary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
                                             }
-                                        }) {
-                                            Icon(
-                                                Icons.Filled.Delete,
-                                                contentDescription = "删除皮肤",
-                                                tint = VerseColors.PcTextSecondary,
-                                                modifier = Modifier.size(18.dp)
-                                            )
                                         }
                                     }
                                 }
@@ -530,12 +530,13 @@ fun AccountDetailContent(
 
                 Spacer(Modifier.height(16.dp))
 
-                // 披风（离线/微软账户共用）：本地披风库网格 + 导入/获取官方/卸下，
-                // 卡片与选中态结构与皮肤卡一致；披风在 3D 模型上即时呈现
-                if (account.type == AccountType.OFFLINE || account.type == AccountType.MICROSOFT) {
-                    Text("披风", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = VerseColors.PcTextMuted, letterSpacing = 0.6.sp)
+                // 披风（离线 / 微软账户共用）：本地披风库网格 + 导入 / 获取官方 / 卸下
+                if ((isOffline || isMicrosoft) &&
+                    (capabilities.importCape || capabilities.fetchOfficialCape || capabilities.selectCape)
+                ) {
+                    SectionLabel("披风")
                     Spacer(Modifier.height(8.dp))
-                    if (capes.isEmpty()) {
+                    if (detail.capes.isEmpty()) {
                         Text(
                             "暂无披风，点击下方按钮导入",
                             fontSize = 12.sp,
@@ -543,16 +544,20 @@ fun AccountDetailContent(
                         )
                     } else {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            capes.chunked(3).forEach { rowCapes ->
+                            detail.capes.chunked(3).forEach { rowCapes ->
                                 Row(
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     rowCapes.forEach { cape ->
-                                        val selected = selectedCapeId == cape.id
+                                        val selected = detail.selectedCapeId == cape.id
                                         Surface(
                                             shape = RoundedCornerShape(8.dp),
-                                            color = if (selected) VerseColors.PcAccent.copy(alpha = 0.08f) else VerseColors.PcBgTertiary,
+                                            color = if (selected) {
+                                                VerseColors.PcAccent.copy(alpha = 0.08f)
+                                            } else {
+                                                VerseColors.PcBgTertiary
+                                            },
                                             border = BorderStroke(
                                                 1.dp,
                                                 if (selected) VerseColors.PcAccent else VerseColors.PcBorder
@@ -563,10 +568,10 @@ fun AccountDetailContent(
                                                     interactionSource = remember { MutableInteractionSource() },
                                                     indication = null
                                                 ) {
-                                                    CapeRepository.select(context, account.id, cape.id)
-                                                    selectedCapeId = cape.id
-                                                    capeVersion++
-                                                    Toast.makeText(context, "披风已装备", Toast.LENGTH_SHORT).show()
+                                                    if (!capabilities.selectCape) return@clickable
+                                                    service?.selectCape(account.id, cape.id)
+                                                    service?.toast("披风已装备")
+                                                    reload()
                                                 }
                                         ) {
                                             Column(
@@ -574,8 +579,7 @@ fun AccountDetailContent(
                                                 horizontalAlignment = Alignment.CenterHorizontally
                                             ) {
                                                 CapeThumb(
-                                                    load = { BitmapFactory.decodeFile(cape.file.absolutePath) },
-                                                    key = "cape|${account.id}|${cape.id}",
+                                                    image = cape.image,
                                                     modifier = Modifier
                                                         .fillMaxWidth()
                                                         .heightIn(max = 40.dp)
@@ -605,70 +609,55 @@ fun AccountDetailContent(
                     ) {
                         PcButton(
                             text = "导入披风",
-                            onClick = { capePickerLauncher.launch("image/png") },
+                            onClick = {
+                                if (capeBusy) return@PcButton
+                                capeBusy = true
+                                service?.importCape(account.id) { ok, message ->
+                                    capeBusy = false
+                                    if (ok) {
+                                        service?.toast("披风已装备")
+                                        reload()
+                                    } else {
+                                        service?.toast(message ?: "披风导入失败")
+                                    }
+                                }
+                            },
                             variant = PcButtonVariant.OUTLINE,
-                            enabled = !capeBusy,
+                            enabled = !capeBusy && capabilities.importCape,
                             modifier = Modifier.weight(1f)
                         )
-                        // 微软账户的披风来自 account.capeUrl；外置登录（皮肤站）的披风
-                        // 在 yggdrasil profile 的 textures.CAPE 里，取法对齐 ZL2 的 CapeFileDownloader
-                        if (account.type == AccountType.MICROSOFT || account.type == AccountType.AUTHLIB) {
+                        // 微软账户的披风来自账户记录；外置登录（皮肤站）的披风在 yggdrasil
+                        // profile 的 textures.CAPE 里，能否拿到由平台判断（canFetchOfficialCape）
+                        if (isMicrosoft || account.type == "authlib") {
                             PcButton(
                                 text = "获取账户披风",
                                 onClick = {
-                                    scope.launch {
-                                        capeBusy = true
-                                        // 局部变量：account.serverUrl 跨模块无法智能转换（String? → String）
-                                        val serverUrl = account.serverUrl
-                                        val source = if (!account.capeUrl.isNullOrBlank()) {
-                                            account
-                                        } else if (account.type == AccountType.AUTHLIB &&
-                                            !serverUrl.isNullOrBlank()
-                                        ) {
-                                            val url = withContext(Dispatchers.IO) {
-                                                runCatching {
-                                                    com.verse.explorer.core.account.AuthlibServices
-                                                        .authlibAuthenticator
-                                                        .fetchCapeTextureUrl(serverUrl, account.uuid)
-                                                }.getOrNull()
-                                            }
-                                            url?.let { account.copy(capeUrl = it) } ?: account
-                                        } else {
-                                            account
-                                        }
-                                        val capeId = withContext(Dispatchers.IO) {
-                                            CapeRepository.fetchOfficial(context, source)
-                                        }
-                                        if (capeId != null) {
-                                            capes = CapeRepository.list(context, account.id)
-                                            selectedCapeId = capeId
-                                            capeVersion++
-                                            Toast.makeText(context, "已装备官方披风", Toast.LENGTH_SHORT).show()
-                                        } else {
-                                            Toast.makeText(context, "该账户没有官方披风", Toast.LENGTH_SHORT).show()
-                                        }
+                                    if (capeBusy) return@PcButton
+                                    capeBusy = true
+                                    service?.fetchOfficialCape(account.id) { ok, message ->
                                         capeBusy = false
+                                        if (ok) {
+                                            service?.toast("已装备官方披风")
+                                            reload()
+                                        } else {
+                                            service?.toast(message ?: "该账户没有官方披风")
+                                        }
                                     }
                                 },
                                 variant = PcButtonVariant.OUTLINE,
-                                enabled = !capeBusy && (
-                                    !account.capeUrl.isNullOrBlank() ||
-                                        (account.type == AccountType.AUTHLIB &&
-                                            !account.serverUrl.isNullOrBlank())
-                                    ),
+                                enabled = !capeBusy && capabilities.fetchOfficialCape && canFetchCape,
                                 modifier = Modifier.weight(1f)
                             )
                         }
                         PcButton(
                             text = "卸下披风",
                             onClick = {
-                                CapeRepository.select(context, account.id, "")
-                                selectedCapeId = ""
-                                capeVersion++
-                                Toast.makeText(context, "披风已卸下", Toast.LENGTH_SHORT).show()
+                                service?.selectCape(account.id, "")
+                                service?.toast("披风已卸下")
+                                reload()
                             },
                             variant = PcButtonVariant.OUTLINE,
-                            enabled = selectedCapeId.isNotEmpty(),
+                            enabled = detail.selectedCapeId.isNotEmpty() && capabilities.selectCape,
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -676,7 +665,7 @@ fun AccountDetailContent(
 
                 Spacer(Modifier.height(20.dp))
 
-                if (!isSelected) {
+                if (!account.selected) {
                     PcButton(
                         text = "切换到此账户",
                         onClick = onSelect,
@@ -688,10 +677,16 @@ fun AccountDetailContent(
                 }
                 PcButton(
                     text = "刷新皮肤",
-                    onClick = onRefreshSkin,
+                    onClick = {
+                        scope.launch {
+                            runCatching { service?.refreshSkin(account.id) }
+                            reload()
+                        }
+                    },
                     variant = PcButtonVariant.OUTLINE,
                     modifier = Modifier.fillMaxWidth(),
-                    icon = Icons.Filled.Refresh
+                    icon = Icons.Filled.Refresh,
+                    enabled = service != null
                 )
                 Spacer(Modifier.height(8.dp))
                 PcButton(
@@ -707,99 +702,88 @@ fun AccountDetailContent(
     }
 }
 
+/** 区块小标题（皮肤 / 披风），与原版字号字距一致 */
 @Composable
-private fun SkinHeadThumb(
-    load: () -> Bitmap?,
+private fun SectionLabel(text: String) {
+    Text(
+        text,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = VerseColors.PcTextMuted,
+        letterSpacing = 0.6.sp
+    )
+}
+
+/**
+ * 皮肤头像预览：从整张皮肤裁头部（8,8 起 8×8）并叠加帽子层（40,8），
+ * 最近邻放大保持像素清晰（与共享账户页的头像裁法一致）。
+ *
+ * 原版这里用离屏 GL 渲染整个人形，共享层不做 GL，退化为头像预览。
+ */
+@Composable
+private fun SkinHeadPreview(
+    skin: ImageBitmap?,
     fallback: String,
     modifier: Modifier = Modifier
 ) {
-    var bitmap by remember { mutableStateOf<Bitmap?>(null) }
-    LaunchedEffect(Unit) {
-        bitmap = withContext(Dispatchers.IO) { load() }
-    }
-    val head = bitmap?.let {
-        runCatching { SkinHeadCrop.cropHead(it, 96) }.getOrNull()
-    }
-    if (head != null) {
-        Image(
-            bitmap = head.asImageBitmap(),
-            contentDescription = fallback,
-            modifier = modifier
-        )
-    } else {
-        Box(
-            modifier = modifier.background(VerseColors.PcBgPrimary),
-            contentAlignment = Alignment.Center
-        ) {
+    Box(
+        modifier = modifier.background(VerseColors.PcBgPrimary),
+        contentAlignment = Alignment.Center
+    ) {
+        if (skin != null) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val dst = IntSize(size.width.roundToInt(), size.height.roundToInt())
+                drawImage(
+                    image = skin,
+                    srcOffset = IntOffset(8, 8),
+                    srcSize = IntSize(8, 8),
+                    dstOffset = IntOffset.Zero,
+                    dstSize = dst,
+                    filterQuality = FilterQuality.None
+                )
+                drawImage(
+                    image = skin,
+                    srcOffset = IntOffset(40, 8),
+                    srcSize = IntSize(8, 8),
+                    dstOffset = IntOffset.Zero,
+                    dstSize = dst,
+                    filterQuality = FilterQuality.None
+                )
+            }
+        } else {
             Text(
                 fallback.firstOrNull()?.uppercase() ?: "?",
-                color = VerseColors.PcTextSecondary,
-                fontWeight = FontWeight.SemiBold
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = VerseColors.PcTextSecondary
             )
         }
     }
 }
 
-/**
- * 离屏 GL 渲染失败时回退为头部裁剪预览。
- */
-@Composable
-private fun SkinFigureThumb(
-    load: () -> Bitmap?,
-    key: String,
-    fallback: String,
-    modifier: Modifier = Modifier
-) {
-    var figure by remember(key) { mutableStateOf<Bitmap?>(null) }
-    LaunchedEffect(key) {
-        figure = withContext(Dispatchers.Default) {
-            val skin = load() ?: return@withContext null
-            SkinFigureRenderer.renderFigure(skin, null, key)
-        }
-    }
-    val fig = figure
-    if (fig != null) {
-        Image(
-            bitmap = fig.asImageBitmap(),
-            contentDescription = fallback,
-            modifier = modifier
-        )
-    } else {
-        SkinHeadThumb(
-            load = load,
-            fallback = fallback,
-            modifier = modifier
-        )
-    }
-}
-
+/** 披风缩略图；位图缺失时显示占位文案 */
 @Composable
 private fun CapeThumb(
-    load: () -> Bitmap?,
-    key: String,
+    image: ImageBitmap?,
     modifier: Modifier = Modifier
 ) {
-    var bitmap by remember(key) { mutableStateOf<Bitmap?>(null) }
-    LaunchedEffect(key) {
-        bitmap = withContext(Dispatchers.IO) { load() }
-    }
-    val bmp = bitmap
-    if (bmp != null) {
-        Image(
-            bitmap = bmp.asImageBitmap(),
-            contentDescription = null,
-            modifier = modifier
-        )
-    } else {
-        Box(
-            modifier = modifier.background(VerseColors.PcBgPrimary),
-            contentAlignment = Alignment.Center
-        ) {
+    Box(
+        modifier = modifier.background(VerseColors.PcBgPrimary),
+        contentAlignment = Alignment.Center
+    ) {
+        if (image != null) {
+            Image(
+                bitmap = image,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
             Text("披风", fontSize = 10.sp, color = VerseColors.PcTextMuted)
         }
     }
 }
 
+/** 信息行：标签 + 内容 + 分隔线 */
 @Composable
 private fun DetailField(
     label: String,
@@ -824,6 +808,7 @@ private fun DetailField(
     }
 }
 
+/** 3D 预览底色切换小方块 */
 @Composable
 private fun BgToggleBtn(
     color: Color,

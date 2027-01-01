@@ -1,6 +1,9 @@
 package com.verse.explorer.app.ui
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -48,6 +51,7 @@ import androidx.navigation.NavHostController
 import com.verse.explorer.app.host.AndroidHostPickerBridge
 import com.verse.explorer.app.ui.components.PcButton
 import com.verse.explorer.app.ui.components.PcButtonVariant
+import com.verse.explorer.app.ui.host.VerseAccountDetailPage
 import com.verse.explorer.app.ui.host.VerseAccountsPage
 import com.verse.explorer.app.ui.theme.VerseColors
 import com.verse.explorer.app.viewmodel.AccountsViewModel
@@ -82,10 +86,27 @@ internal fun AccountsRoute(navController: NavHostController) {
     var verseErrorText by remember { mutableStateOf<String?>(null) }
     var verseLoggedInName by remember { mutableStateOf<String?>(null) }
 
+    // 账户详情里导入皮肤 / 披风需要系统图片选择器，只能挂在组合里，注册到桥接后由
+    // AndroidAccountDetailService 转发（与 Java 包、反馈截图同一套做法）
+    var pendingImagePick by remember { mutableStateOf<((Uri?) -> Unit)?>(null) }
+    val imagePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri ->
+        pendingImagePick?.invoke(uri)
+        pendingImagePick = null
+    }
+
     // 皮肤库由 Android 自己的页面接管（共享页据此不切内置皮肤库）
     DisposableEffect(Unit) {
         AndroidHostPickerBridge.onOpenSkinLibrary = { navController.navigate("skin_library") }
-        onDispose { AndroidHostPickerBridge.onOpenSkinLibrary = null }
+        AndroidHostPickerBridge.pickAccountImage = { mime, callback ->
+            pendingImagePick = callback
+            imagePicker.launch(mime)
+        }
+        onDispose {
+            AndroidHostPickerBridge.onOpenSkinLibrary = null
+            AndroidHostPickerBridge.pickAccountImage = null
+        }
     }
 
     // 微软登录：轮询开始即弹内置浏览器；成功/失败/取消收回
@@ -131,8 +152,10 @@ internal fun AccountsRoute(navController: NavHostController) {
             // 账户被删除后自动退出详情页（不能在组合里直接写状态，用副作用触发）
             LaunchedEffect(account) { if (account == null) onBack() }
             if (account != null) {
-                AccountDetailContent(
-                    account = account,
+                // 详情页本体在共享层（VerseAccountDetailPage），皮肤 / 披风库等平台能力
+                // 由 VerseAccountDetailProvider 注入（Android 实现见 host/AndroidHostServices.kt）
+                VerseAccountDetailPage(
+                    account = ui,
                     onBack = onBack,
                     onSelect = {
                         scope.launch {
@@ -141,9 +164,7 @@ internal fun AccountsRoute(navController: NavHostController) {
                         }
                     },
                     onDelete = { pendingDelete = account },
-                    onRefreshSkin = { scope.launch { viewModel.loadAccounts() } },
-                    onOpenSkinLibrary = { navController.navigate("skin_library") },
-                    viewModel = viewModel
+                    onOpenSkinLibrary = { navController.navigate("skin_library") }
                 )
             }
         }

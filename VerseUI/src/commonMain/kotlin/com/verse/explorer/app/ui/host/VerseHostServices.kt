@@ -632,6 +632,115 @@ object VerseAccountProvider {
     var service: VerseAccountService? = null
 }
 
+/** 「账户详情」页里的一件本地皮肤（微软账户的本地皮肤库） */
+data class VerseAccountSkinUi(
+    /** 库内皮肤 id（应用 / 删除时回传） */
+    val id: String = "",
+    val name: String = "",
+    /** default / slim */
+    val model: String = "default",
+    /** 整张皮肤位图（页面自己裁头像预览）；null 时页面显示名称首字占位 */
+    val skin: androidx.compose.ui.graphics.ImageBitmap? = null
+)
+
+/** 「账户详情」页里的一件本地披风 */
+data class VerseAccountCapeUi(
+    /** 披风 id（装备时回传；空串始终表示「未装备」） */
+    val id: String = "",
+    /** 披风 PNG 位图；null 时页面显示占位 */
+    val image: androidx.compose.ui.graphics.ImageBitmap? = null
+)
+
+/** 「账户详情」页的数据快照 */
+data class VerseAccountDetailUi(
+    /** 3D 预览用的整张皮肤：平台按「本地皮肤 → 网络皮肤 → 默认皮肤」解析；null = 没有预览 */
+    val skin: androidx.compose.ui.graphics.ImageBitmap? = null,
+    /** 当前装备的披风（共享 3D 组件不绘制披风，仅用于状态与缩略图） */
+    val cape: androidx.compose.ui.graphics.ImageBitmap? = null,
+    /** 本地皮肤库（仅微软账户有内容） */
+    val skins: List<VerseAccountSkinUi> = emptyList(),
+    /** 本地披风库 */
+    val capes: List<VerseAccountCapeUi> = emptyList(),
+    /** 当前装备的披风 id；空串 = 未装备 */
+    val selectedCapeId: String = ""
+)
+
+/**
+ * 「账户详情」页的能力开关。
+ *
+ * 全为 false 时页面退化为只读：皮肤 / 披风的编辑区块整块隐藏（iOS 不接也不崩）。
+ */
+data class VerseAccountDetailCapabilities(
+    /** 离线账户：从本地图片上传皮肤 */
+    val uploadOfflineSkin: Boolean = false,
+    /** 微软账户：导入本地皮肤到本地皮肤库 */
+    val importMicrosoftSkin: Boolean = false,
+    /** 微软账户：把本地皮肤应用到 Minecraft 官方 */
+    val applyMicrosoftSkin: Boolean = false,
+    /** 微软账户：删除本地皮肤 */
+    val deleteMicrosoftSkin: Boolean = false,
+    /** 导入本地披风并装备 */
+    val importCape: Boolean = false,
+    /** 拉取账户官方披风并装备 */
+    val fetchOfficialCape: Boolean = false,
+    /** 装备 / 卸下披风 */
+    val selectCape: Boolean = false
+)
+
+/**
+ * 「账户详情」页的平台能力：皮肤 / 披风库的读取与编辑、刷新皮肤、提示。
+ *
+ * 全部方法都有默认实现：平台不接入时页面只显示只读信息（iOS 保持现状）。
+ * 需要系统图片选择器的动作由平台壳弹选择器，选完再回调结果。
+ */
+interface VerseAccountDetailService {
+    /** 读取详情快照（3D 预览皮肤 + 本地皮肤库 + 披风库） */
+    suspend fun load(accountId: String): VerseAccountDetailUi = VerseAccountDetailUi()
+
+    /** 能力开关；默认全关 */
+    fun capabilities(): VerseAccountDetailCapabilities = VerseAccountDetailCapabilities()
+
+    /** 「获取账户披风」是否可点（账户自带披风地址，或外置登录服务器能给出纹理） */
+    fun canFetchOfficialCape(accountId: String): Boolean = false
+
+    /** 刷新皮肤（重新拉取账户信息）；默认空操作 */
+    suspend fun refreshSkin(accountId: String) = Unit
+
+    /** 离线账户上传皮肤；失败原因回给页面 */
+    fun uploadOfflineSkin(accountId: String, onResult: (Boolean, String?) -> Unit) =
+        onResult(false, "当前平台不支持上传皮肤")
+
+    /** 微软账户导入本地皮肤到本地皮肤库；model = default / slim */
+    fun importMicrosoftSkin(accountId: String, model: String, onResult: (Boolean, String?) -> Unit) =
+        onResult(false, "当前平台不支持导入皮肤")
+
+    /** 微软账户把本地皮肤应用到 Minecraft 官方；第二个参数是页面内联提示文案 */
+    fun applyMicrosoftSkin(accountId: String, skinId: String, onResult: (Boolean, String?) -> Unit) =
+        onResult(false, "当前平台不支持应用皮肤")
+
+    /** 微软账户删除本地皮肤 */
+    fun deleteMicrosoftSkin(accountId: String, skinId: String, onResult: (Boolean, String?) -> Unit) =
+        onResult(false, "当前平台不支持删除皮肤")
+
+    /** 导入本地披风并装备 */
+    fun importCape(accountId: String, onResult: (Boolean, String?) -> Unit) =
+        onResult(false, "当前平台不支持导入披风")
+
+    /** 拉取账户官方披风并装备 */
+    fun fetchOfficialCape(accountId: String, onResult: (Boolean, String?) -> Unit) =
+        onResult(false, "当前平台不支持获取官方披风")
+
+    /** 装备 / 卸下披风（capeId 空串 = 卸下） */
+    fun selectCape(accountId: String, capeId: String) = Unit
+
+    /** 平台提示（文案由页面传入，与安卓原版逐字一致） */
+    fun toast(message: String) = Unit
+}
+
+object VerseAccountDetailProvider {
+    var service: VerseAccountDetailService? = null
+}
+
 /** 引擎设置快照（iOS 侧对应 Amethyst 的 launcher_preferences） */
 data class VerseEngineSettings(
     val memoryMb: Int = 1024,

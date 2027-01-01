@@ -157,8 +157,12 @@ fun SkinPreviewViewer(
     }
 }
 
-/** 完整皮肤位图解析：外置登录真实纹理 → 本地皮肤文件 → 网络皮肤 URL → 默认 al 皮肤 */
-private suspend fun loadFullSkin(context: Context, account: Account): Bitmap? {
+/**
+ * 完整皮肤位图解析：外置登录真实纹理 → 本地皮肤文件 → 网络皮肤 URL → 默认 al 皮肤。
+ *
+ * 账户详情页（共享 `VerseAccountDetailPage`）的 3D 预览也走这里，保证皮肤来源解析单源。
+ */
+internal suspend fun loadFullSkin(context: Context, account: Account): Bitmap? {
     // 外置登录：验证服务器的 session profile 里带真实皮肤纹理，
     // 账号上记录的 skinUrl 是头像接口（只是头部裁剪图），直接当整张皮肤渲染会出现错位/默认皮肤
     if (account.type == AccountType.AUTHLIB && !account.serverUrl.isNullOrBlank()) {

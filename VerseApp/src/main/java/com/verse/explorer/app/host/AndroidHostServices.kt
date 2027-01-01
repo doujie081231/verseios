@@ -2,6 +2,7 @@ package com.verse.explorer.app.host
 
 import android.app.Application
 import android.content.Context
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -57,6 +58,13 @@ import com.verse.explorer.app.ui.openFolderWithOtherApp
 import com.verse.explorer.app.ui.renameVersion
 import com.verse.explorer.app.ui.settingsLastVersion
 import com.verse.explorer.app.ui.toast
+import com.verse.explorer.app.ui.components.loadFullSkin
+import com.verse.explorer.app.skin.SkinFigureRenderer
+import com.verse.explorer.core.account.Account
+import com.verse.explorer.core.account.AccountType
+import com.verse.explorer.core.data.account.CapeRepository
+import com.verse.explorer.core.data.account.MsSkinRepository
+import com.verse.explorer.core.data.account.SkinUploadRepository
 import com.verse.explorer.app.ui.versionTypeLabel
 import com.verse.explorer.app.viewmodel.AccountsViewModel
 import com.verse.explorer.app.viewmodel.MicrosoftLoginState
@@ -89,6 +97,12 @@ import com.verse.explorer.app.ui.host.VerseGlobalLaunchSummaryUi
 import com.verse.explorer.app.ui.host.VerseAccountProvider
 import com.verse.explorer.app.ui.host.VerseAccountService
 import com.verse.explorer.app.ui.host.VerseAccountUi
+import com.verse.explorer.app.ui.host.VerseAccountCapeUi
+import com.verse.explorer.app.ui.host.VerseAccountDetailCapabilities
+import com.verse.explorer.app.ui.host.VerseAccountDetailProvider
+import com.verse.explorer.app.ui.host.VerseAccountDetailService
+import com.verse.explorer.app.ui.host.VerseAccountDetailUi
+import com.verse.explorer.app.ui.host.VerseAccountSkinUi
 import com.verse.explorer.app.ui.host.VerseAuthlibProfileUi
 import com.verse.explorer.app.ui.host.VerseAuthlibServerUi
 import com.verse.explorer.app.ui.host.VerseInstanceFileUi
@@ -171,6 +185,7 @@ internal fun installAndroidHostServices(context: Context) {
     VerseInstalledVersionProvider.service = AndroidInstalledVersionService(appContext)
     VerseVersionSettingsProvider.service = AndroidVersionSettingsService(appContext)
     VerseAccountProvider.service = AndroidAccountService(appContext)
+    VerseAccountDetailProvider.service = AndroidAccountDetailService(appContext)
     VerseVersionCatalogProvider.service = AndroidVersionCatalogService(appContext)
     VerseInstanceFilesProvider.service = AndroidInstanceFilesService(appContext)
     VerseWorldsProvider.service = AndroidWorldsService(appContext)
@@ -249,6 +264,9 @@ internal object AndroidHostPickerBridge {
 
     /** 触控布局导入：壳弹系统选择器（json），把选中的 Uri 交回（null = 取消） */
     var pickControlLayout: (((Uri?) -> Unit) -> Unit)? = null
+
+    /** 账户详情导入皮肤 / 披风：壳弹系统图片选择器（第一个参数是 mime），把选中的 Uri 交回（null = 取消） */
+    var pickAccountImage: ((String, (Uri?) -> Unit) -> Unit)? = null
 
     /** 存档导入：壳弹系统选择器 */
     var onPickWorldFile: ((String, (Uri?) -> Unit) -> Unit)? = null
@@ -937,6 +955,217 @@ internal class AndroidAccountService(private val context: Context) : VerseAccoun
         selected = selected,
         uuid = uuid
     )
+}
+
+/**
+ * 「账户详情」的 Android 实现：皮肤 / 披风库与微软官方换肤都由
+ * [AccountsViewModel]、[CapeRepository]、[MsSkinRepository]、[SkinUploadRepository] 完成；
+ * 本地图片选择需要系统选择器，经 [AndroidHostPickerBridge.pickAccountImage] 交给路由组合体。
+ */
+internal class AndroidAccountDetailService(private val context: Context) : VerseAccountDetailService {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private val viewModel: AccountsViewModel
+        get() = AccountsViewModel.shared(context as Application)
+
+    /** 共享层的账户 id 是字符串（用于跨端的稳定键），这里换回本地账户 */
+    private fun findAccount(accountId: String): Account? =
+        viewModel.accounts.value.firstOrNull { it.id.toString() == accountId }
+
+    override suspend fun load(accountId: String): VerseAccountDetailUi = withContext(Dispatchers.IO) {
+        val account = findAccount(accountId) ?: return@withContext VerseAccountDetailUi()
+        // 3D 预览的皮肤来源解析与 FCLSkinViewer 共用同一套顺序（外置纹理 → 本地文件 → 网络 → 内置默认）
+        val skin = loadFullSkin(context, account)?.asImageBitmap()
+        val selectedCape = CapeRepository.selected(context, account.id)
+        val capes = CapeRepository.list(context, account.id).map { cape ->
+            VerseAccountCapeUi(id = cape.id, image = decodeBitmap(cape.file))
+        }
+        val skins = if (account.type == AccountType.MICROSOFT) {
+            MsSkinRepository.list(context, account.id).map { item ->
+                VerseAccountSkinUi(
+                    id = item.id,
+                    name = item.name,
+                    model = item.model,
+                    skin = MsSkinRepository.getSkinFile(context, account.id, item.id)?.let { decodeBitmap(it) }
+                )
+            }
+        } else {
+            emptyList()
+        }
+        VerseAccountDetailUi(
+            skin = skin,
+            cape = selectedCape?.let { decodeBitmap(it.file) },
+            skins = skins,
+            capes = capes,
+            selectedCapeId = selectedCape?.id.orEmpty()
+        )
+    }
+
+    override fun capabilities(): VerseAccountDetailCapabilities = VerseAccountDetailCapabilities(
+        uploadOfflineSkin = true,
+        importMicrosoftSkin = true,
+        applyMicrosoftSkin = true,
+        deleteMicrosoftSkin = true,
+        importCape = true,
+        fetchOfficialCape = true,
+        selectCape = true
+    )
+
+    override fun canFetchOfficialCape(accountId: String): Boolean {
+        val account = findAccount(accountId) ?: return false
+        return !account.capeUrl.isNullOrBlank() ||
+            (account.type == AccountType.AUTHLIB && !account.serverUrl.isNullOrBlank())
+    }
+
+    override suspend fun refreshSkin(accountId: String) {
+        withContext(Dispatchers.IO) { runCatching { viewModel.loadAccounts() } }
+    }
+
+    override fun uploadOfflineSkin(accountId: String, onResult: (Boolean, String?) -> Unit) {
+        val account = findAccount(accountId) ?: return onResult(false, "账户不存在")
+        pickImage("image/png") { uri ->
+            if (uri == null) return@pickImage
+            scope.launch {
+                val fileName = withContext(Dispatchers.IO) {
+                    SkinUploadRepository.saveSkin(context, uri, account.id)
+                }
+                if (fileName == null) {
+                    onResult(false, "皮肤保存失败")
+                } else {
+                    withContext(Dispatchers.IO) {
+                        runCatching { viewModel.updateAccountSkin(account.id, fileName, "default") }
+                    }
+                    onResult(true, null)
+                }
+            }
+        }
+    }
+
+    override fun importMicrosoftSkin(
+        accountId: String,
+        model: String,
+        onResult: (Boolean, String?) -> Unit
+    ) {
+        val account = findAccount(accountId) ?: return onResult(false, "账户不存在")
+        pickImage("image/*") { uri ->
+            if (uri == null) return@pickImage
+            scope.launch {
+                val skin = withContext(Dispatchers.IO) {
+                    MsSkinRepository.import(context, account.id, uri, model, "")
+                }
+                if (skin != null) onResult(true, null) else onResult(false, "皮肤导入失败")
+            }
+        }
+    }
+
+    override fun applyMicrosoftSkin(
+        accountId: String,
+        skinId: String,
+        onResult: (Boolean, String?) -> Unit
+    ) {
+        val account = findAccount(accountId) ?: return onResult(false, "应用失败")
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                MsSkinRepository.apply(context, account, skinId)
+            }
+            if (result.success) {
+                val skinUrl = result.skinUrl
+                if (skinUrl != null) {
+                    val model = withContext(Dispatchers.IO) {
+                        MsSkinRepository.list(context, account.id).firstOrNull { it.id == skinId }?.model
+                    } ?: "default"
+                    withContext(Dispatchers.IO) {
+                        runCatching { viewModel.updateAccountSkinUrl(account.id, skinUrl, model) }
+                    }
+                }
+                onResult(true, "已应用到 Minecraft 官方")
+            } else {
+                onResult(false, result.error ?: "应用失败")
+            }
+        }
+    }
+
+    override fun deleteMicrosoftSkin(
+        accountId: String,
+        skinId: String,
+        onResult: (Boolean, String?) -> Unit
+    ) {
+        val account = findAccount(accountId) ?: return onResult(false, "账户不存在")
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                MsSkinRepository.delete(context, account.id, skinId)
+            }
+            onResult(ok, if (ok) "已删除" else "删除失败")
+        }
+    }
+
+    override fun importCape(accountId: String, onResult: (Boolean, String?) -> Unit) {
+        val account = findAccount(accountId) ?: return onResult(false, "披风导入失败")
+        pickImage("image/png") { uri ->
+            if (uri == null) return@pickImage
+            scope.launch {
+                val capeId = withContext(Dispatchers.IO) {
+                    CapeRepository.import(context, account.id, uri)
+                }
+                if (capeId == null) {
+                    onResult(false, "披风导入失败")
+                } else {
+                    withContext(Dispatchers.IO) { CapeRepository.select(context, account.id, capeId) }
+                    // 卡片预览用的是离屏 GL 渲染缓存，换披风后要清掉
+                    runCatching { SkinFigureRenderer.clearCache() }
+                    onResult(true, null)
+                }
+            }
+        }
+    }
+
+    override fun fetchOfficialCape(accountId: String, onResult: (Boolean, String?) -> Unit) {
+        val account = findAccount(accountId) ?: return onResult(false, "该账户没有官方披风")
+        scope.launch {
+            // 微软账户的披风来自账户记录的 capeUrl；外置登录（皮肤站）的披风在 yggdrasil
+            // profile 的 textures.CAPE 里，取法对齐 ZL2 的 CapeFileDownloader
+            val source = withContext(Dispatchers.IO) {
+                val serverUrl = account.serverUrl
+                when {
+                    !account.capeUrl.isNullOrBlank() -> account
+                    account.type == AccountType.AUTHLIB && !serverUrl.isNullOrBlank() -> {
+                        val url = runCatching {
+                            com.verse.explorer.core.account.AuthlibServices.authlibAuthenticator
+                                .fetchCapeTextureUrl(serverUrl, account.uuid)
+                        }.getOrNull()
+                        url?.let { account.copy(capeUrl = it) } ?: account
+                    }
+                    else -> account
+                }
+            }
+            val capeId = withContext(Dispatchers.IO) {
+                CapeRepository.fetchOfficial(context, source)
+            }
+            if (capeId != null) onResult(true, null) else onResult(false, "该账户没有官方披风")
+        }
+    }
+
+    override fun selectCape(accountId: String, capeId: String) {
+        val account = findAccount(accountId) ?: return
+        runCatching {
+            CapeRepository.select(context, account.id, capeId)
+            SkinFigureRenderer.clearCache()
+        }
+    }
+
+    override fun toast(message: String) {
+        com.verse.explorer.app.ui.toast(context, message)
+    }
+
+    /** 交给界面层弹系统图片选择器；选择器没注册时按取消处理 */
+    private fun pickImage(mime: String, onPicked: (Uri?) -> Unit) {
+        val pick = AndroidHostPickerBridge.pickAccountImage
+        if (pick == null) onPicked(null) else pick(mime, onPicked)
+    }
+
+    private fun decodeBitmap(file: File) =
+        runCatching { BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap() }.getOrNull()
 }
 
 /**

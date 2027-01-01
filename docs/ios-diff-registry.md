@@ -36,5 +36,11 @@
 | D-031 | 安装流程卡最小化 | `InstallFlowCard` 内置最小化按钮（安卓可最小化到下载小窗） | 共享 `VerseInstallFlowCard` 增加可选 `onMinimize`：安卓传入即保持原行为，iOS 不传则无最小化 | 最小化依赖平台的下载中心小窗 | 既有文案与图标零改动 | 已登记（签名扩展） | — |
 | D-032 | 版本安装「下载源」选择 | 原版可选 Mojang / BMCLAPI，但 `installVersion` 未接收该参数（选择不参与安装） | 共享页保留同款选择器与同款行为 | 原版即如此 | 与原版逐点一致，未改变语义；后续做真实分流时两端一起改 | 待确认（原版缺陷） | — |
 | D-019 | 详情页「同时安装到 Rust 版」 | 下载对话框可勾选 Rust 版，资源额外写入家目录 `resourcepacks/shaderpacks/horizon-mods`，并提示「已装到 Rust 版…」 | 共享/安卓详情页无该选项，只装到 Java 版版本目录 | verseios 的 `ModDetailScreen` 尚未接入 `HorizonInstall` 的落点映射 | 功能缺失（非文案差异）；Rust 版资源需用户手动放入对应目录 | 待消除（需接 HorizonInstall） | — |
+| D-033 | 账户详情页（`VerseUI/.../host/AccountDetailPage.kt`） | `AccountDetailContent`（约 849 行）：左栏 GL 皮肤预览 + 右栏 UUID / 账户类型 / 皮肤库入口 / 皮肤上传与导入 / 微软本地皮肤库（应用、删除）/ 披风库（导入、获取官方、卸下）/ 切换账户 / 刷新皮肤 / 登出 | 共享页逐段照搬布局与文案，安卓 `AccountsRoute` 的 `detailContent` 改为渲染 `VerseAccountDetailPage`，能力经 `VerseAccountDetailProvider` 注入 | — | 页面单源：安卓删除 `AccountDetailContent.kt`；`AccountManager`、皮肤仓库、登录/刷新等非 UI 逻辑全部保留在 `AndroidAccountDetailService` 里 | 已消除 | — |
+| D-034 | 账户详情·3D 皮肤模型 | `FCLSkinViewer`（OpenGL `SkinRenderer`/`SkinViewer`）：渲染皮肤 + 已装备披风，支持双指缩放，桌面离屏渲染 | 共享页用共享 `MinecraftSkin3D`（正交投影 Canvas + 画家算法）：拖动旋转、底色切换、自转开关保留，但不绘制披风、不支持缩放 | 共享层不能依赖 OpenGL / AndroidView，`MinecraftSkin3D` 只贴 6 个方块面 | 皮肤本体与衣角/帽子层表现等价；披风仍在披风库网格与卡片缩略图中可见，也能正常装备/卸下 | 待消除（渲染差异） | — |
+| D-035 | 账户详情·微软本地皮肤库缩略图 | `SkinFigureThumb`：离屏 GL 渲染整个人形，失败回落头部裁剪 | 共享页直接裁头部（8,8 起 8×8）并叠加帽子层（40,8），最近邻放大 | 共享层不做离屏 GL 渲染 | 仍能一眼区分不同皮肤；仅呈现形态从「人形」变为「头像」 | 待消除（视觉） | — |
+| D-036 | 账户详情操作结果提示 | Toast：「UUID 已复制」「披风已装备」「披风已卸下」「披风导入失败」「已导入到本地皮肤库」「皮肤导入失败」「皮肤保存失败」「已应用到 Minecraft 官方」「皮肤已应用到 Minecraft 官方」「应用失败」「已装备官方披风」「该账户没有官方披风」「已删除」 | 共享页文案逐字照搬，统一经契约 `VerseAccountDetailService.toast(message)` 交给平台弹原生 Toast；安卓实现直接转发 | 共享层没有 Toast 能力 | 文案与触发时机等价；iOS 未接入时无提示（编辑区块本身也不显示） | 已消除（安卓）/ iOS 待接入 | — |
+| D-037 | 账户详情侧栏宽度 | 右栏固定 `420dp` | 共享页取 `minOf(420.dp, maxWidth * 0.7f)` | 共享页要在 iOS 手机竖屏（宽度 < 420dp）下保留左栏预览 | 宽窗口下与原版完全一致（420dp）；窄窗口按比例收窄，避免预览区被挤成 0 宽 | 改进（已登记） | — |
+| D-038 | 账户详情页（iOS） | 皮肤 / 披风的上传、导入、应用、删除与官方披风拉取全部可用；「刷新皮肤」重新拉取账户信息 | iOS 目前仍走 `VerseAccountsPage` 的内置只读详情页；未实现 `VerseAccountDetailService`，`VerseAccountDetailProvider` 走默认实现（能力全 false、快照为空） | iOS 尚无本地皮肤库、披风库与微软换肤上传链路 | 接入 iOS 适配器（提供皮肤位图 + 各操作方法）后即可显示同一页面；未接入时编辑区块整块隐藏，不会出现死按钮 | 待消除（iOS 待接线） | — |
 
 > 新增条目必须写明"影响范围、用户可见后果、会否在后续阶段消除"，并在阶段 G 逐条复核。
