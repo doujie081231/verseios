@@ -23,7 +23,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Flare
+import androidx.compose.material.icons.outlined.FolderZip
 import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -59,6 +61,22 @@ val resourceEntries = listOf(
 )
 
 /**
+ * 安卓端完整分类：在 5 类之外补上「数据包 / 地图」，并把材质包叫回安卓原版的「资源包」。
+ *
+ * 顺序与安卓原版左栏一致（版本/整合包/模组/资源包/数据包/地图/光影），平台壳按
+ * [ResourceEntry.route] 分流内容，因此 iOS 可以先沿用 5 类，接入数据层后再切换。
+ */
+val androidResourceEntries = listOf(
+    ResourceEntry("版本", Icons.Outlined.Download, "resources_versions"),
+    ResourceEntry("整合包", Icons.Outlined.Inventory2, "resources_modpacks"),
+    ResourceEntry("模组", Icons.Outlined.Extension, "resources_mods"),
+    ResourceEntry("资源包", Icons.Outlined.Palette, "resources_resourcepacks"),
+    ResourceEntry("数据包", Icons.Outlined.FolderZip, "resources_datapacks"),
+    ResourceEntry("地图", Icons.Outlined.Map, "resources_maps"),
+    ResourceEntry("光影", Icons.Outlined.Flare, "resources_shaders")
+)
+
+/**
  * 资源中心：左侧分类栏 + 右侧内容槽。
  *
  * 分类与视觉只保留黑白灰：底色卡片 + 1dp 描边，选中项「前景色填充 + 底色文字」反相，
@@ -71,9 +89,12 @@ val resourceEntries = listOf(
 @Composable
 fun ResourceCenterScreen(
     modifier: Modifier = Modifier,
+    entries: List<ResourceEntry> = resourceEntries,
     content: @Composable (index: Int, entry: ResourceEntry) -> Unit
 ) {
-    var selected by rememberSaveable { mutableIntStateOf(0) }
+    var selectedState by rememberSaveable { mutableIntStateOf(0) }
+    // 分类列表由平台决定，切换列表（如 iOS 后续补上数据包/地图）时把选中项夹回合法范围
+    val selected = selectedState.coerceIn(0, entries.lastIndex)
 
     Row(modifier = modifier.fillMaxSize()) {
         // 左栏：分类
@@ -92,11 +113,11 @@ fun ResourceCenterScreen(
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(start = 8.dp, bottom = 6.dp)
             )
-            resourceEntries.forEachIndexed { index, entry ->
+            entries.forEachIndexed { index, entry ->
                 ResourceRailItem(
                     entry = entry,
                     active = selected == index,
-                    onClick = { selected = index }
+                    onClick = { selectedState = index }
                 )
             }
             Spacer(Modifier.height(8.dp))
@@ -116,7 +137,7 @@ fun ResourceCenterScreen(
                 .weight(1f)
                 .fillMaxHeight()
         ) {
-            content(selected, resourceEntries[selected])
+            content(selected, entries[selected])
         }
     }
 }

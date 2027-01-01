@@ -260,6 +260,16 @@ fun MainScreen(
                 val source = backStackEntry.arguments?.getString("source") ?: "modrinth"
                 ModDetailScreen(navController, projectId, "shader", source)
             }
+            composable("datapack_detail/{projectId}?source={source}") { backStackEntry ->
+                val projectId = backStackEntry.arguments?.getString("projectId") ?: ""
+                val source = backStackEntry.arguments?.getString("source") ?: "modrinth"
+                ModDetailScreen(navController, projectId, "datapack", source)
+            }
+            composable("world_detail/{projectId}?source={source}") { backStackEntry ->
+                val projectId = backStackEntry.arguments?.getString("projectId") ?: ""
+                val source = backStackEntry.arguments?.getString("source") ?: "curseforge"
+                ModDetailScreen(navController, projectId, "world", source)
+            }
         }
         }
         }

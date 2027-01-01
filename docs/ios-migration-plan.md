@@ -53,7 +53,7 @@ VerseApp（Android 壳）    VerseIOS（iOS 壳）
 | 资源中心·整合包 | `ModpacksScreen` + `ModpackDetail` | `IosSearchCategory` + `ResourceDetailPage` + 安装 | B 缺实例管理 |
 | 资源中心·模组 | `ModsScreen` + `InstalledModsScreen` | 搜索/详情/下载已有 | B 缺已装管理 |
 | 资源中心·材质包 / 光影 | 同左 | 搜索/详情/下载已有 | B 缺已装列表 |
-| 资源中心·数据包 / 地图 | 有分类 + 详情路由 | 无 | C 缺失 |
+| 资源中心·数据包 / 地图 | 有分类 + 详情路由 | 共享 `ResourceSearchPage` + 数据包/地图列表与安装（`datapacks/`、`saves/<世界名>/`），iOS 未接分类 | B 安卓已单源，iOS 待接线 |
 | 已安装版本 | `InstalledVersionsScreen` | `InstalledVersionsPage` | A |
 | 版本设置 | `VersionSettingsScreen` | `VerseVersionSettingsPage` | B 字段待对齐 |
 | 版本详情 | `VersionDetailScreen` | 共享 `VersionDetailPage` 存在但未接路由 | C 未接线 |

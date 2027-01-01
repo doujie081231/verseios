@@ -222,6 +222,88 @@ class WorldManager(private val savesDir: File, private val backupsDir: File) {
         return worldName
     }
 
+    /**
+     * 导入地图站下载的 zip 存档包（CurseForge 的 world 项目）。
+     *
+     * 与 [importWorld] 的区别：地图站的压缩包常把存档塞在一层目录里
+     * （`MyWorld/level.dat`），原样解压会得到 `saves/包名/MyWorld/level.dat`，
+     * 游戏扫不到。这里先扫出最浅的 `level.dat` 作为世界根，解压时剥掉外层目录。
+     *
+     * @param preferredName 指定世界目录名（一般为压缩包文件名），为空时回落到包内目录名
+     * @return 实际写入的目录名；失败返回 null
+     */
+    fun importWorldArchive(
+        sourceFile: File,
+        preferredName: String? = null,
+        overwrite: Boolean = false
+    ): String? {
+        if (!sourceFile.exists()) return null
+        return runCatching {
+            // 第一遍：扫描 zip 找最浅的 level.dat 作为世界根目录
+            var prefix: String? = null
+            ZipInputStream(sourceFile.inputStream().buffered()).use { zipIn ->
+                var entry = zipIn.nextEntry
+                while (entry != null) {
+                    val name = entry.name.replace('\\', '/').trimStart('/')
+                    if (!entry.isDirectory && (name == "level.dat" || name.endsWith("/level.dat"))) {
+                        val candidate = name.removeSuffix("level.dat")
+                        if (prefix == null || candidate.length < prefix.length) prefix = candidate
+                    }
+                    zipIn.closeEntry()
+                    entry = zipIn.nextEntry
+                }
+            }
+            val rootPrefix = prefix ?: return null
+            val folderHint = rootPrefix.trimEnd('/').substringAfterLast('/').takeIf { it.isNotBlank() }
+            val safePreferred = preferredName?.trim()?.takeIf { it.isNotEmpty() }?.let { sanitizeWorldName(it) }
+            val baseName = safePreferred?.takeIf { it.isNotBlank() } ?: folderHint
+                ?: sanitizeWorldName(sourceFile.nameWithoutExtension)
+            val worldName = when {
+                overwrite -> baseName
+                !File(savesDir, baseName).exists() -> baseName
+                else -> uniqueWorldName(baseName)
+            }
+            val worldDir = File(savesDir, worldName)
+            if (worldDir.exists()) worldDir.deleteRecursively()
+            worldDir.mkdirs()
+
+            // 第二遍：只解压 rootPrefix 下的内容并剥掉外层目录
+            ZipInputStream(sourceFile.inputStream().buffered()).use { zipIn ->
+                var entry = zipIn.nextEntry
+                while (entry != null) {
+                    val rawName = entry.name.replace('\\', '/').trimStart('/')
+                    if (rawName.startsWith(rootPrefix)) {
+                        val rel = rawName.removePrefix(rootPrefix)
+                        if (rel.isNotEmpty()) {
+                            val file = File(worldDir, rel)
+                            if (!file.canonicalPath.startsWith(worldDir.canonicalPath)) {
+                                zipIn.closeEntry()
+                                entry = zipIn.nextEntry
+                                continue
+                            }
+                            if (entry.isDirectory) {
+                                file.mkdirs()
+                            } else {
+                                file.parentFile?.mkdirs()
+                                file.outputStream().use { out -> zipIn.copyTo(out) }
+                            }
+                        }
+                    }
+                    zipIn.closeEntry()
+                    entry = zipIn.nextEntry
+                }
+            }
+            if (!File(worldDir, "level.dat").exists()) {
+                worldDir.deleteRecursively()
+                return null
+            }
+            worldName
+        }.getOrNull()
+    }
+
+    private fun sanitizeWorldName(name: String): String =
+        name.replace(Regex("""[\\/:*?"<>|]"""), "_").trim().take(64)
+
     /** 生成不冲突的存档目录名：`名字 (2)`、`名字 (3)`… */
     fun uniqueWorldName(baseName: String): String {
         if (!File(savesDir, baseName).exists()) return baseName

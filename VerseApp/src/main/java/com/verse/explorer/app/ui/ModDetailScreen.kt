@@ -793,7 +793,12 @@ fun ModDetailScreen(
                 }
             },
             task = { onProgress, isCancelled ->
-                repository.downloadVersionForVersions(projectType, ver, targetVersions.map { it.id }, isCancelled, onProgress).isSuccess
+                // 地图是 zip 存档包：解压成 saves/<世界名>/level.dat，而不是原样复制 zip
+                if (projectType == "world") {
+                    repository.installWorldForVersions(ver, targetVersions.map { it.id }, isCancelled, onProgress).isSuccess
+                } else {
+                    repository.downloadVersionForVersions(projectType, ver, targetVersions.map { it.id }, isCancelled, onProgress).isSuccess
+                }
             }
         )
     }
@@ -840,7 +845,9 @@ fun ModDetailScreen(
     val typeLabel = when (projectType) {
         "modpack" -> "整合包"
         "resourcepack" -> "资源包"
+        "datapack" -> "数据包"
         "shader" -> "光影"
+        "world" -> "地图"
         else -> "模组"
     }
     val sourceLabel = if (source == "curseforge") "CurseForge" else "Modrinth"

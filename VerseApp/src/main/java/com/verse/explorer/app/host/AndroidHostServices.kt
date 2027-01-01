@@ -5,6 +5,11 @@ import android.content.Context
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.graphics.drawable.toBitmap
+import coil.imageLoader
+import coil.request.ImageRequest
+import coil.request.SuccessResult
 import com.verse.explorer.app.MainActivity
 import com.verse.explorer.app.MainLaunchCoordinator
 import com.verse.explorer.app.VerseApplication
@@ -90,6 +95,7 @@ import com.verse.explorer.app.ui.queryDisplayName
 import com.verse.explorer.app.ui.unzipInto
 import com.verse.explorer.app.ui.host.VerseVersionCatalogService
 import com.verse.explorer.app.ui.host.VerseVersionCatalogUi
+import com.verse.explorer.app.ui.resources.RemoteImageLoader
 import com.verse.explorer.app.ui.resources.VersionListItemUi
 import com.verse.explorer.app.ui.resources.VersionsPageKind
 import com.verse.explorer.app.ui.host.VerseRendererConfigUi
@@ -126,6 +132,25 @@ internal fun installAndroidHostServices(context: Context) {
     VerseWorldsProvider.service = AndroidWorldsService(appContext)
     VerseModsProvider.service = AndroidModsService(appContext)
     VerseLoaderInstallProvider.service = AndroidLoaderInstallService(appContext)
+    installRemoteImageLoader(appContext)
+}
+
+/**
+ * 共享页里的远程图片（账户皮肤、下载弹窗图标、资源搜索行）都通过
+ * [RemoteImageLoader] 取位图；安卓侧用 Coil 实现，与旧页的 AsyncImage 共用同一套内存/磁盘缓存。
+ */
+private fun installRemoteImageLoader(context: Context) {
+    RemoteImageLoader.load = { url ->
+        runCatching {
+            val request = ImageRequest.Builder(context)
+                .data(url)
+                // 硬件位图不能读回像素，转成 ImageBitmap 会抛异常
+                .allowHardware(false)
+                .build()
+            val result = context.imageLoader.execute(request)
+            (result as? SuccessResult)?.drawable?.toBitmap()?.asImageBitmap()
+        }.getOrNull()
+    }
 }
 
 /**
