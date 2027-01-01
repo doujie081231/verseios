@@ -40,11 +40,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.verse.explorer.app.ui.components.GlassCard
 import com.verse.explorer.app.ui.components.PcCompactFilterBar
 import com.verse.explorer.app.ui.components.PcCompactSearchField
 import com.verse.explorer.app.ui.components.PcFilterSelect
@@ -88,12 +90,17 @@ data class ModListItemUi(
     val downloads: Long,
     val iconUrl: String? = null,
     val loaderLabel: String? = null,
-    val versionLabel: String? = null
+    val versionLabel: String? = null,
+    /** 汉化命中时标题被替换为中文名，这里保留英文原名作副标题（与安卓原版一致） */
+    val originalTitle: String = ""
 )
 
 /**
  * 资源搜索页：搜索栏 + 分类筛选 + 结果计数 + 列表与分页。
- * 模组/整合包/材质包/光影共用同一套布局与状态，平台层负责提供筛选项与查询行为。
+ * 模组/整合包/材质包/光影/数据包/地图共用同一套布局与状态，平台层负责提供筛选项与查询行为。
+ *
+ * 各分类在原版里存在少量外观差异（右侧是页码还是「已加载 N」、有无方形动作按钮、
+ * 空态与加载文案），这些差异用可选参数表达，默认值即原本 iOS 端的呈现。
  */
 @Composable
 fun ResourceSearchPage(
@@ -114,7 +121,19 @@ fun ResourceSearchPage(
     onNextPage: () -> Unit,
     modifier: Modifier = Modifier,
     pageSize: Int = 15,
-    emptyText: String = "未找到结果"
+    /** 空态文案；传 null 表示该分类不显示空态块（原版材质包/光影页行为） */
+    emptyText: String? = "未找到结果",
+    emptyIcon: ImageVector = Icons.Outlined.SearchOff,
+    /** 首次加载时的居中文案；null 表示只显示转圈 */
+    loadingText: String? = null,
+    /** 搜索框右侧的方形动作按钮（原版整合包/材质包为搜索按钮，光影为打开目录图标） */
+    actionIcon: ImageVector? = null,
+    onAction: (() -> Unit)? = null,
+    /** 计数行右侧文字；null 时显示「已加载 N」 */
+    trailingText: String? = null,
+    /** 计数行右侧自定义内容（如模组页的收藏开关）；非空时替代 [trailingText] */
+    headerTrailing: (@Composable () -> Unit)? = null,
+    showPagination: Boolean = true
 ) {
     Column(
         modifier = modifier
@@ -135,6 +154,24 @@ fun ResourceSearchPage(
                 onSearch = onSearch,
                 modifier = Modifier.weight(1.2f)
             )
+            if (actionIcon != null) {
+                Spacer(Modifier.width(6.dp))
+                GlassCard(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clickable { onAction?.invoke() },
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = actionIcon,
+                            contentDescription = null,
+                            tint = VerseColors.PcTextSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
         }
 
         Spacer(Modifier.height(4.dp))
@@ -152,12 +189,16 @@ fun ResourceSearchPage(
                 color = VerseColors.PcTextMuted,
                 fontSize = 11.sp
             )
-            Text(
-                text = "已加载 ${items.size}",
-                style = MaterialTheme.typography.labelSmall,
-                color = VerseColors.PcTextSecondary,
-                fontSize = 11.sp
-            )
+            if (headerTrailing != null) {
+                headerTrailing()
+            } else {
+                Text(
+                    text = trailingText ?: "已加载 ${items.size}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = VerseColors.PcTextSecondary,
+                    fontSize = 11.sp
+                )
+            }
         }
 
         Spacer(Modifier.height(4.dp))
@@ -165,11 +206,17 @@ fun ResourceSearchPage(
         when {
             loading && items.isEmpty() -> {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    RoseLoader(
-                        modifier = Modifier.size(32.dp),
-                        size = 32.dp,
-                        color = VerseColors.PcAccent
-                    )
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        RoseLoader(
+                            modifier = Modifier.size(32.dp),
+                            size = 32.dp,
+                            color = VerseColors.PcAccent
+                        )
+                        if (loadingText != null) {
+                            Spacer(Modifier.height(12.dp))
+                            Text(loadingText, fontSize = 12.sp, color = VerseColors.PcTextMuted)
+                        }
+                    }
                 }
             }
             error != null && items.isEmpty() -> {
@@ -192,13 +239,13 @@ fun ResourceSearchPage(
                     }
                 }
             }
-            items.isEmpty() -> {
+            items.isEmpty() && emptyText != null -> {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Outlined.SearchOff, null, Modifier.size(40.dp), VerseColors.PcTextMuted)
+                        Icon(emptyIcon, null, Modifier.size(40.dp), VerseColors.PcTextMuted)
                         Text(emptyText, fontSize = 13.sp, color = VerseColors.PcTextMuted)
                     }
                 }
@@ -227,14 +274,16 @@ fun ResourceSearchPage(
                             }
                         }
                     }
-                    item {
-                        PcPagination(
-                            currentPage = currentPage,
-                            totalHits = totalHits,
-                            pageSize = pageSize,
-                            onPrev = onPrevPage,
-                            onNext = onNextPage
-                        )
+                    if (showPagination) {
+                        item {
+                            PcPagination(
+                                currentPage = currentPage,
+                                totalHits = totalHits,
+                                pageSize = pageSize,
+                                onPrev = onPrevPage,
+                                onNext = onNextPage
+                            )
+                        }
                     }
                 }
             }
@@ -301,6 +350,17 @@ private fun ModSearchRow(
                     overflow = TextOverflow.Ellipsis
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (item.originalTitle.isNotBlank()) {
+                        Text(
+                            text = item.originalTitle,
+                            fontSize = 10.sp,
+                            color = VerseColors.PcTextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                    }
                     item.loaderLabel?.let { loader ->
                         Surface(
                             shape = RoundedCornerShape(3.dp),

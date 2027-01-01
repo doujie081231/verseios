@@ -50,9 +50,9 @@ VerseApp（Android 壳）    VerseIOS（iOS 壳）
 |---|---|---|---|
 | 主页 / 卡片网格 | `HomeScreen` + `HomeGrid` | 共享 `home/` 已迁移 | A 已等价 |
 | 资源中心·版本下载 | `ResourcesScreen` 第 1 类 + `VersionsScreen` | `resources/VersionsList` + `IosDownloadPage` | A |
-| 资源中心·整合包 | `ModpacksScreen` + `ModpackDetail` | `IosSearchCategory` + `ResourceDetailPage` + 安装 | B 缺实例管理 |
-| 资源中心·模组 | `ModsScreen` + `InstalledModsScreen` | 搜索/详情/下载已有 | B 缺已装管理 |
-| 资源中心·材质包 / 光影 | 同左 | 搜索/详情/下载已有 | B 缺已装列表 |
+| 资源中心·整合包 | `ModpacksScreen` + `ModpackDetail` | 共享 `ResourceSearchPage` + 详情/安装 | A（实例管理见阶段 C） |
+| 资源中心·模组 | `ModsScreen` + `InstalledModsScreen` | 共享 `ResourceSearchPage` + 共享 `InstalledModsPage` | A |
+| 资源中心·材质包 / 光影 | 同左 | 共享 `ResourceSearchPage`（筛选差异由参数表达） | A |
 | 资源中心·数据包 / 地图 | 有分类 + 详情路由 | 共享 `ResourceSearchPage` + 数据包/地图列表与安装（`datapacks/`、`saves/<世界名>/`），iOS 未接分类 | B 安卓已单源，iOS 待接线 |
 | 已安装版本 | `InstalledVersionsScreen` | `InstalledVersionsPage` | A |
 | 版本设置 | `VersionSettingsScreen` | `VerseVersionSettingsPage` | B 字段待对齐 |
