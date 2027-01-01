@@ -78,15 +78,20 @@ private val launcherSettingsPages =
 fun VerseLauncherSettingsPage(
     onBack: () -> Unit = {},
     modifier: Modifier = Modifier,
-    /** 布局仓库（远端市场）暂由平台提供；共享层只负责本地布局管理 */
-    repoContent: (@Composable () -> Unit)? = null,
+    /** 布局仓库（远端市场）暂由平台提供；回调用于下载完成后刷新本地列表 */
+    repoContent: (@Composable (onLayoutsChanged: () -> Unit) -> Unit)? = null,
     /** 鼠标指针外形（含自定义图片导入）暂由平台提供 */
-    pointerContent: (@Composable () -> Unit)? = null
+    pointerContent: (@Composable () -> Unit)? = null,
+    /** 致谢 / 开源许可 / 安装包校验等纯展示内容由平台提供 */
+    aboutContent: (@Composable () -> Unit)? = null
 ) {
     val service = VerseSettingsProvider.service
     var page by remember { mutableIntStateOf(0) }
     var draft by remember { mutableStateOf(service?.load() ?: VerseSettingsUi()) }
     var rendererOptions by remember { mutableStateOf(service?.rendererOptions().orEmpty()) }
+    var controlLayouts by remember {
+        mutableStateOf(VerseControlLayoutsProvider.service?.layouts().orEmpty())
+    }
 
     fun update(transform: (VerseSettingsUi) -> VerseSettingsUi) {
         val next = transform(draft)
@@ -138,16 +143,25 @@ fun VerseLauncherSettingsPage(
                 }
                 1 -> personalizationItems(VersePersonalizationProvider.service)
                 2 -> {
-                    controlLayoutItems()
+                    // 本地布局列表状态提到页级：布局仓库下载完成后需要刷新它
+                    val reloadLayouts = {
+                        controlLayouts = VerseControlLayoutsProvider.service?.layouts().orEmpty()
+                    }
+                    controlLayoutItems(controlLayouts, reloadLayouts)
                     if (repoContent != null) {
-                        item { repoContent() }
+                        item { repoContent(reloadLayouts) }
                     }
                 }
                 3 -> {
                     controlSettingsItems(pointerContent)
                 }
                 4 -> gamepadItems()
-                else -> aboutItems(service, draft, ::update)
+                else -> {
+                    aboutItems(service, draft, ::update)
+                    if (aboutContent != null) {
+                        item { aboutContent() }
+                    }
+                }
             }
             item { Spacer(Modifier.height(16.dp)) }
         }
@@ -931,10 +945,12 @@ private fun androidx.compose.foundation.lazy.LazyListScope.personalizationItems(
  * 「触控布局」子页的本地布局管理：列表 + 设为默认 + 删除 + 导入。
  * 布局仓库（远端市场）由平台通过 [VerseLauncherSettingsPage] 的 repoContent 插槽提供。
  */
-private fun androidx.compose.foundation.lazy.LazyListScope.controlLayoutItems() {
+private fun androidx.compose.foundation.lazy.LazyListScope.controlLayoutItems(
+    layouts: List<VerseControlLayoutUi>,
+    reload: () -> Unit
+) {
     item {
         val service = VerseControlLayoutsProvider.service
-        var layouts by remember(service) { mutableStateOf(service?.layouts().orEmpty()) }
         var tip by remember { mutableStateOf<String?>(null) }
         var deleteTarget by remember { mutableStateOf<VerseControlLayoutUi?>(null) }
         var detailTarget by remember { mutableStateOf<VerseControlLayoutUi?>(null) }
@@ -1007,7 +1023,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.controlLayoutItems() 
                                 modifier = Modifier
                                     .clickable {
                                         service?.setDefault(layout.fileName)
-                                        layouts = service?.layouts().orEmpty()
+                                        reload()
                                         tip = "已将「${layout.name.ifBlank { layout.fileName }}」设为默认布局"
                                     }
                                     .padding(horizontal = 6.dp, vertical = 4.dp)
@@ -1041,7 +1057,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.controlLayoutItems() 
                 onClick = {
                     service?.importLayout { ok, message ->
                         tip = if (ok) "布局已导入" else (message ?: "导入失败")
-                        layouts = service.layouts()
+                        reload()
                     }
                 },
                 variant = PcButtonVariant.OUTLINE
@@ -1099,7 +1115,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.controlLayoutItems() 
                 confirmButton = {
                     androidx.compose.material3.TextButton(onClick = {
                         service?.delete(target.fileName)
-                        layouts = service?.layouts().orEmpty()
+                        reload()
                         tip = null
                         deleteTarget = null
                     }) { Text("删除", color = VerseColors.PcRed) }

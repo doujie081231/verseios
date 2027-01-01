@@ -110,7 +110,12 @@ private fun httpGetString(url: String): String? = try {
 }
 
 @Composable
-fun ControlLayoutsContent() {
+fun ControlLayoutsContent(
+    /** 本地布局卡是否显示：设置页已由共享层接管本地列表，这里只渲染布局仓库 */
+    showLocalLayouts: Boolean = true,
+    /** 仓库下载/导入完成后通知调用方刷新（共享层的本地列表用它同步） */
+    onLayoutsChanged: () -> Unit = {}
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -134,6 +139,8 @@ fun ControlLayoutsContent() {
             emptyList()
         }
         defaultCtrlPath = LauncherPreferences.PREF_DEFAULTCTRL_PATH ?: ""
+        // 布局文件增删后同步给外部（共享设置页的本地列表）
+        onLayoutsChanged()
     }
 
     LaunchedEffect(Unit) { refreshLocal() }
@@ -327,6 +334,7 @@ fun ControlLayoutsContent() {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // ===== 本地布局 =====
+        if (showLocalLayouts) {
         PcCard(title = "本地布局") {
             if (localLayouts.isEmpty()) {
                 Text(
@@ -410,6 +418,7 @@ fun ControlLayoutsContent() {
                 onClick = { importLauncher.launch("application/json") },
                 variant = PcButtonVariant.OUTLINE
             )
+        }
         }
 
         // ===== 布局仓库（下载） =====

@@ -192,7 +192,7 @@ fun MainScreen(
             composable(Screen.Modpacks.route) { ModpacksScreen(navController) }
             composable(Screen.ResourcePacks.route) { ResourcePacksScreen(navController) }
             composable(Screen.Shaders.route) { ShadersScreen(navController) }
-            composable(Screen.Settings.route) { SettingsScreen(navController) }
+            composable(Screen.Settings.route) { SettingsRoute(navController) }
             composable(Screen.Accounts.route) { AccountsRoute(navController) }
             composable("skin_library") { SkinLibraryScreen(navController) }
             composable(Screen.Lan.route) { LanScreen(navController) }
@@ -357,6 +357,28 @@ private fun FeedbackRoute() {
     }
 
     com.verse.explorer.app.ui.host.VerseFeedbackPage()
+}
+
+/**
+ * 「设置」路由：渲染共享页 [com.verse.explorer.app.ui.host.VerseLauncherSettingsPage]（六个子页）。
+ *
+ * 三块平台内容以插槽注入：布局仓库（远端市场）、鼠标指针外形、关于页的致谢与许可。
+ * Java 运行时管理与渲染器插件的入口由服务层桥接回导航。
+ */
+@Composable
+private fun SettingsRoute(navController: NavHostController) {
+    DisposableEffect(Unit) {
+        AndroidHostPickerBridge.openJavaSettings = { navController.navigate(Screen.Java.route) }
+        onDispose { AndroidHostPickerBridge.openJavaSettings = null }
+    }
+
+    com.verse.explorer.app.ui.host.VerseLauncherSettingsPage(
+        repoContent = { onLayoutsChanged ->
+            ControlLayoutsContent(showLocalLayouts = false, onLayoutsChanged = onLayoutsChanged)
+        },
+        pointerContent = { AndroidMousePointerSection() },
+        aboutContent = { AndroidAboutExtras() }
+    )
 }
 
 /**

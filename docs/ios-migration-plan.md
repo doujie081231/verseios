@@ -63,7 +63,7 @@ VerseApp（Android 壳）    VerseIOS（iOS 壳）
 | 传输 | 已插件化 | `TransferPage`（sculk） | B 需与插件体系对齐 |
 | 插件 | `PluginsScreen` + `PluginSlot` + 插件分类 | 无 | C 整块缺失 |
 | Java / JRE 管理 | `JavaScreen` + `JavaComponents` | 共享 `VerseJavaSettingsPage`（运行时清单/安装/GC/参数预览/自定义参数）；iOS 未接服务 | B 页面已单源，iOS 待接线 |
-| 设置 | `SettingsScreen`（6 子页） | 共享 `VerseLauncherSettingsPage` 六子页全部实现；安卓路由待切换 | A 待切路由 |
+| 设置 | 共享 `VerseLauncherSettingsPage`（6 子页） | 同一共享实现 + 平台插槽（布局仓库/指针外形/致谢许可） | A 已单源 |
 | 问题反馈 | `ConsoleScreen`（+`FeedbackRepository`） | 共享 `VerseFeedbackPage` + 两端 `VerseFeedbackService` | A 已单源 |
 | 控制布局 | — | `ControlLayoutsPage` | 需反向确认 |
 | Rust 版（Horizon） | `HorizonScreen` + `HorizonPrep` | `HorizonPage` + iOS 引擎静态库 + 准备流程 | A（运行期待真机验证） |
