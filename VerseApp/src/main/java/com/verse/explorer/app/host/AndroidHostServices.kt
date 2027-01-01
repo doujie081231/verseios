@@ -30,6 +30,9 @@ import com.verse.explorer.app.ui.host.VersePersonalizationProvider
 import com.verse.explorer.app.ui.host.VersePersonalizationService
 import com.verse.explorer.app.ui.host.VersePersonalizationUi
 import com.verse.explorer.app.ui.host.VerseThemeOption
+import com.verse.explorer.app.ui.host.VerseControlLayoutUi
+import com.verse.explorer.app.ui.host.VerseControlLayoutsProvider
+import com.verse.explorer.app.ui.host.VerseControlLayoutsService
 import androidx.compose.ui.graphics.toArgb
 import com.verse.explorer.app.data.VersePersonalization
 import com.verse.explorer.app.ui.theme.VerseColors
@@ -157,6 +160,7 @@ internal fun installAndroidHostServices(context: Context) {
     VerseFeedbackProvider.service = AndroidFeedbackService(appContext)
     VerseSettingsProvider.service = AndroidSettingsService(appContext)
     VersePersonalizationProvider.service = AndroidPersonalizationService(appContext)
+    VerseControlLayoutsProvider.service = AndroidControlLayoutsService(appContext)
     installRemoteImageLoader(appContext)
 }
 
@@ -219,6 +223,9 @@ internal object AndroidHostPickerBridge {
 
     /** 个性化页导入背景：kind = image / video，把选中的 Uri 交回（null = 取消） */
     var pickBackground: ((String, (Uri?) -> Unit) -> Unit)? = null
+
+    /** 触控布局导入：壳弹系统选择器（json），把选中的 Uri 交回（null = 取消） */
+    var pickControlLayout: (((Uri?) -> Unit) -> Unit)? = null
 
     /** 存档导入：壳弹系统选择器 */
     var onPickWorldFile: ((String, (Uri?) -> Unit) -> Unit)? = null
@@ -2304,6 +2311,133 @@ internal class AndroidPersonalizationService(private val context: Context) : Ver
     override fun clearBackground() {
         VersePersonalization.clear(context, "image")
         VersePersonalization.clear(context, "video")
+    }
+}
+
+/**
+ * 触控布局（本地）的安卓实现：布局文件在 `Tools.CTRLMAP_PATH` 下，
+ * 默认布局记在 [LauncherPreferences.PREF_DEFAULTCTRL_PATH]；导入时校验 json
+ * 并把 ZL2（layers + editorVersion）格式转换成当前格式后再落盘。
+ */
+internal class AndroidControlLayoutsService(private val context: Context) : VerseControlLayoutsService {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    /** 直接从本页进入时两处静态路径都还没初始化，读写前先幂等 init */
+    private fun ensureInit() {
+        net.kdt.pojavlaunch.Tools.init(context)
+        net.kdt.pojavlaunch.prefs.LauncherPreferences.init(context)
+    }
+
+    private fun layoutDir(): File = File(net.kdt.pojavlaunch.Tools.CTRLMAP_PATH)
+
+    override fun layouts(): List<VerseControlLayoutUi> {
+        ensureInit()
+        val defaultPath = net.kdt.pojavlaunch.prefs.LauncherPreferences.PREF_DEFAULTCTRL_PATH ?: ""
+        val files = runCatching {
+            layoutDir().listFiles { f -> f.isFile && f.extension == "json" }?.toList().orEmpty()
+        }.getOrDefault(emptyList())
+        return files
+            .sortedBy { it.nameWithoutExtension.lowercase(java.util.Locale.ROOT) }
+            .map { file ->
+                val isDefault = file.absolutePath == defaultPath ||
+                    (file.name == "Default.json" && defaultPath.isBlank())
+                VerseControlLayoutUi(
+                    fileName = file.name,
+                    name = file.nameWithoutExtension,
+                    isDefault = isDefault,
+                    detail = if (isDefault) "默认布局" else "${file.length() / 1024} KB",
+                    deletable = file.name != "Default.json"
+                )
+            }
+    }
+
+    override fun setDefault(fileName: String) {
+        ensureInit()
+        val file = File(layoutDir(), fileName)
+        net.kdt.pojavlaunch.prefs.LauncherPreferences.DEFAULT_PREF.edit()
+            .putString("defaultCtrl", file.absolutePath).apply()
+        net.kdt.pojavlaunch.prefs.LauncherPreferences.PREF_DEFAULTCTRL_PATH = file.absolutePath
+    }
+
+    override fun delete(fileName: String) {
+        if (fileName == "Default.json") return
+        runCatching { File(layoutDir(), fileName).delete() }
+    }
+
+    override fun openEditor(fileName: String) {
+        val file = File(layoutDir(), fileName)
+        com.verse.explorer.app.ui.game.LayoutEditorActivity.start(context, file.absolutePath)
+    }
+
+    override fun detail(fileName: String): List<Pair<String, String>> {
+        val file = File(layoutDir(), fileName)
+        if (!file.exists()) return emptyList()
+        val time = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault())
+            .format(java.util.Date(file.lastModified()))
+        return listOf(
+            "文件名" to file.name,
+            "路径" to file.absolutePath,
+            "大小" to "${file.length() / 1024} KB",
+            "修改时间" to time
+        )
+    }
+
+    override fun importLayout(onResult: (Boolean, String?) -> Unit) {
+        val picker = AndroidHostPickerBridge.pickControlLayout
+        if (picker == null) {
+            onResult(false, "当前界面暂不支持选择文件")
+            return
+        }
+        picker { uri ->
+            if (uri == null) {
+                onResult(false, "已取消")
+            } else {
+                scope.launch {
+                    val result = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    runCatching {
+                        ensureInit()
+                        val display = context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                            val idx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                            if (idx >= 0 && cursor.moveToFirst()) cursor.getString(idx) else null
+                        }
+                        val base = (display ?: "imported").removeSuffix(".json")
+                        val dest = File(layoutDir(), base.replace(Regex("""[\\/:*?"<>|]"""), "_") + ".json")
+                        context.contentResolver.openInputStream(uri)?.use { input ->
+                            dest.outputStream().use { output -> input.copyTo(output) }
+                        } ?: error("无法读取所选文件")
+                        val raw = dest.readText()
+                        com.google.gson.Gson().fromJson(raw, Map::class.java) ?: error("不是有效的布局文件")
+                        val converted = runCatching {
+                            if (!com.mio.controlconverter.CcConverter.isZl2Layout(raw)) {
+                                false
+                            } else {
+                                val fcl = com.mio.controlconverter.CcConverter.convertZlToFcl(
+                                    com.google.gson.JsonParser.parseString(raw).asJsonObject,
+                                    stripMeta = true
+                                )
+                                dest.writeText(fcl.toString())
+                                true
+                            }
+                        }.getOrElse { error ->
+                            dest.delete()
+                            throw IllegalStateException("ZL2 布局转换失败：${error.message ?: "格式不受支持"}")
+                        }
+                        dest to converted
+                    }
+                    }
+                    result.onSuccess { (file, converted) ->
+                        onResult(
+                            true,
+                            if (converted) "已从 ZL2 格式转换并导入 ${file.nameWithoutExtension}"
+                            else "已导入 ${file.nameWithoutExtension}"
+                        )
+                    }.onFailure {
+                        onResult(false, "导入失败：${it.message}")
+                    }
+                }
+            }
+        }
     }
 }
 

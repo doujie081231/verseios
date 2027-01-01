@@ -53,7 +53,7 @@ import com.verse.explorer.app.ui.components.PcTextInputRow
 import com.verse.explorer.app.ui.theme.VerseColors
 
 /** 已迁移到共享层的子页标题（按左栏顺序；未迁移的子页暂不出现在共享页里） */
-private val launcherSettingsPages = listOf("启动设置", "个性化")
+private val launcherSettingsPages = listOf("启动设置", "个性化", "触控布局")
 
 /**
  * 启动器设置页（安卓原版 6 个子页中的「启动设置」已迁移）：
@@ -65,7 +65,9 @@ private val launcherSettingsPages = listOf("启动设置", "个性化")
 @Composable
 fun VerseLauncherSettingsPage(
     onBack: () -> Unit = {},
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** 布局仓库（远端市场）暂由平台提供；共享层只负责本地布局管理 */
+    repoContent: (@Composable () -> Unit)? = null
 ) {
     val service = VerseSettingsProvider.service
     var page by remember { mutableIntStateOf(0) }
@@ -120,7 +122,13 @@ fun VerseLauncherSettingsPage(
                 0 -> launchSettingsItems(service, draft, rendererOptions, ::update) {
                     rendererOptions = service?.rendererOptions().orEmpty()
                 }
-                else -> personalizationItems(VersePersonalizationProvider.service)
+                1 -> personalizationItems(VersePersonalizationProvider.service)
+                else -> {
+                    controlLayoutItems()
+                    if (repoContent != null) {
+                        item { repoContent() }
+                    }
+                }
             }
             item { Spacer(Modifier.height(16.dp)) }
         }
@@ -895,6 +903,193 @@ private fun androidx.compose.foundation.lazy.LazyListScope.personalizationItems(
                     state = service?.load() ?: state
                 },
                 variant = PcButtonVariant.OUTLINE
+            )
+        }
+    }
+}
+
+/**
+ * 「触控布局」子页的本地布局管理：列表 + 设为默认 + 删除 + 导入。
+ * 布局仓库（远端市场）由平台通过 [VerseLauncherSettingsPage] 的 repoContent 插槽提供。
+ */
+private fun androidx.compose.foundation.lazy.LazyListScope.controlLayoutItems() {
+    item {
+        val service = VerseControlLayoutsProvider.service
+        var layouts by remember(service) { mutableStateOf(service?.layouts().orEmpty()) }
+        var tip by remember { mutableStateOf<String?>(null) }
+        var deleteTarget by remember { mutableStateOf<VerseControlLayoutUi?>(null) }
+        var detailTarget by remember { mutableStateOf<VerseControlLayoutUi?>(null) }
+
+        PcCard(title = "本地布局") {
+            if (layouts.isEmpty()) {
+                Text(
+                    "还没有导入布局，点下方「导入布局」选择 .json 布局文件",
+                    fontSize = 12.sp,
+                    color = VerseColors.PcTextMuted
+                )
+            } else {
+                layouts.forEachIndexed { index, layout ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    layout.name.ifBlank { layout.fileName },
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = VerseColors.PcTextPrimary
+                                )
+                                if (layout.isDefault) {
+                                    Spacer(Modifier.width(6.dp))
+                                    Surface(
+                                        shape = RoundedCornerShape(4.dp),
+                                        color = VerseColors.PcAccent.copy(alpha = 0.12f)
+                                    ) {
+                                        Text(
+                                            "默认",
+                                            fontSize = 10.sp,
+                                            color = VerseColors.PcAccent,
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            if (layout.detail.isNotBlank()) {
+                                Text(layout.detail, fontSize = 11.sp, color = VerseColors.PcTextMuted)
+                            }
+                        }
+                        if (!layout.isDefault) {
+                            Text(
+                                "编辑",
+                                fontSize = 12.sp,
+                                color = VerseColors.PcAccent,
+                                modifier = Modifier
+                                    .clickable { service?.openEditor(layout.fileName) }
+                                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                            )
+                        }
+                        if (service != null) {
+                            Text(
+                                "详情",
+                                fontSize = 12.sp,
+                                color = VerseColors.PcTextSecondary,
+                                modifier = Modifier
+                                    .clickable { detailTarget = layout }
+                                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                            )
+                        }
+                        if (!layout.isDefault) {
+                            Text(
+                                "设为默认",
+                                fontSize = 12.sp,
+                                color = VerseColors.PcAccent,
+                                modifier = Modifier
+                                    .clickable {
+                                        service?.setDefault(layout.fileName)
+                                        layouts = service?.layouts().orEmpty()
+                                        tip = "已将「${layout.name.ifBlank { layout.fileName }}」设为默认布局"
+                                    }
+                                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                            )
+                        }
+                        if (layout.deletable) {
+                            Text(
+                                "删除",
+                                fontSize = 12.sp,
+                                color = VerseColors.PcRed,
+                                modifier = Modifier
+                                    .clickable { deleteTarget = layout }
+                                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    if (index < layouts.size - 1) {
+                        HorizontalDivider(color = VerseColors.PcBorder, thickness = 1.dp)
+                    }
+                }
+            }
+
+            tip?.let {
+                Spacer(Modifier.height(8.dp))
+                Text(it, fontSize = 11.sp, color = VerseColors.PcGreen)
+            }
+
+            Spacer(Modifier.height(10.dp))
+            PcButton(
+                text = "导入布局",
+                onClick = {
+                    service?.importLayout { ok, message ->
+                        tip = if (ok) "布局已导入" else (message ?: "导入失败")
+                        layouts = service.layouts()
+                    }
+                },
+                variant = PcButtonVariant.OUTLINE
+            )
+            Text(
+                "Z世代（ZL2）布局会在导入时自动转换为当前格式",
+                fontSize = 11.sp,
+                color = VerseColors.PcTextMuted
+            )
+        }
+
+        detailTarget?.let { target ->
+            val rows = service?.detail(target.fileName).orEmpty()
+            if (rows.isNotEmpty()) {
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { detailTarget = null },
+                    containerColor = VerseColors.PcBgCard,
+                    titleContentColor = VerseColors.PcTextPrimary,
+                    textContentColor = VerseColors.PcTextSecondary,
+                    shape = RoundedCornerShape(12.dp),
+                    title = { Text(target.name.ifBlank { target.fileName }, fontWeight = FontWeight.SemiBold) },
+                    text = {
+                        Column {
+                            rows.forEach { (key, value) ->
+                                Row(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+                                    Text(
+                                        key,
+                                        fontSize = 12.sp,
+                                        color = VerseColors.PcTextMuted,
+                                        modifier = Modifier.width(88.dp)
+                                    )
+                                    Text(value, fontSize = 12.sp, color = VerseColors.PcTextSecondary)
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        androidx.compose.material3.TextButton(onClick = { detailTarget = null }) {
+                            Text("关闭", color = VerseColors.PcAccent)
+                        }
+                    }
+                )
+            }
+        }
+
+        deleteTarget?.let { target ->
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { deleteTarget = null },
+                containerColor = VerseColors.PcBgCard,
+                titleContentColor = VerseColors.PcTextPrimary,
+                textContentColor = VerseColors.PcTextSecondary,
+                shape = RoundedCornerShape(12.dp),
+                title = { Text("删除布局", fontWeight = FontWeight.SemiBold) },
+                text = { Text("确定要删除「${target.name.ifBlank { target.fileName }}」吗？此操作不可撤销。") },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(onClick = {
+                        service?.delete(target.fileName)
+                        layouts = service?.layouts().orEmpty()
+                        tip = null
+                        deleteTarget = null
+                    }) { Text("删除", color = VerseColors.PcRed) }
+                },
+                dismissButton = {
+                    androidx.compose.material3.TextButton(onClick = { deleteTarget = null }) {
+                        Text("取消", color = VerseColors.PcTextSecondary)
+                    }
+                }
             )
         }
     }

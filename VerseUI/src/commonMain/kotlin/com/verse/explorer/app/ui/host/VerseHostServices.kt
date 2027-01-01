@@ -863,6 +863,33 @@ object VersePersonalizationProvider {
     var service: VersePersonalizationService? = null
 }
 
+/** 触控布局文件（本地） */
+data class VerseControlLayoutUi(
+    val fileName: String = "",
+    val name: String = "",
+    val isDefault: Boolean = false,
+    /** 附加说明（版本/作者、文件大小等，平台可留空） */
+    val detail: String = "",
+    /** 是否允许删除（如内置 Default.json 不允许） */
+    val deletable: Boolean = true
+)
+
+interface VerseControlLayoutsService {
+    fun layouts(): List<VerseControlLayoutUi> = emptyList()
+    fun setDefault(fileName: String) = Unit
+    fun delete(fileName: String) = Unit
+    /** 打开平台的布局编辑器；不支持的平台为空操作 */
+    fun openEditor(fileName: String) = Unit
+    /** 详情弹窗的键值行；空表示平台不提供详情 */
+    fun detail(fileName: String): List<Pair<String, String>> = emptyList()
+    /** 导入布局 json：平台弹选择器、校验并落盘（安卓会把 ZL2 布局转成 FCL 格式） */
+    fun importLayout(onResult: (Boolean, String?) -> Unit) = onResult(false, "当前平台不支持导入布局")
+}
+
+object VerseControlLayoutsProvider {
+    var service: VerseControlLayoutsService? = null
+}
+
 /** 联机页平台能力：网络信息 + 多人联机开关 + 日志导出 */
 interface VerseLanService {
     fun localIps(): List<String>
