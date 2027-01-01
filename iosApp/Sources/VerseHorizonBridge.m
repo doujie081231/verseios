@@ -30,6 +30,28 @@ static NSString *const kReadyKey = @"verse.horizon.ready";
 /// 派生包（4MB）主地址：官网静态托管，国内直连；引擎也会优先用 home/horizon-derived.zip
 static NSString *const kDerivedUrl = @"https://verselauncher.cn/download/horizon-derived.zip";
 
+/// 打印当前所有 UIWindow 的关键状态，并在 winit 窗口「存在但没显示」时强制提到最前。
+/// 排查依据：引擎日志已经跑到 rest-ready，但界面上仍是启动器页 —— 说明窗口没上屏。
+static void verseInspectAndRaiseWindows(NSString *tag) {
+    UIApplication *app = UIApplication.sharedApplication;
+    NSArray<UIWindow *> *windows = app.windows;
+    NSLog(@"[Horizon] %@ windows=%lu key=%@", tag, (unsigned long)windows.count,
+          NSStringFromClass(app.keyWindow.class));
+    for (UIWindow *window in windows) {
+        NSLog(@"[Horizon]   %@ frame=%@ hidden=%d level=%.0f scene=%@",
+              NSStringFromClass(window.class), NSStringFromCGRect(window.frame),
+              window.isHidden, window.windowLevel, window.windowScene);
+        if (![NSStringFromClass(window.class) containsString:@"Winit"]) {
+            continue;
+        }
+        if (window.isHidden || window.frame.size.width < 1 || window.frame.size.height < 1) {
+            window.hidden = NO;
+        }
+        [window makeKeyAndVisible];
+        NSLog(@"[Horizon]   已强制上屏 winit 窗口");
+    }
+}
+
 @interface VerseHorizonBridge : NSObject
 + (instancetype)shared;
 - (void)handleRequest:(NSNotification *)notification;
@@ -172,6 +194,14 @@ static NSString *const kDerivedUrl = @"https://verselauncher.cn/download/horizon
         UIApplication *app = UIApplication.sharedApplication;
         [center postNotificationName:UIApplicationDidFinishLaunchingNotification object:app];
         [center postNotificationName:UIApplicationDidBecomeActiveNotification object:app];
+        // 窗口创建后分别在第 2 秒、第 8 秒检查一次，必要时强制上屏
+        for (NSNumber *delay in @[@2.0, @8.0]) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                                         (int64_t)(delay.doubleValue * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                verseInspectAndRaiseWindows([NSString stringWithFormat:@"windows @%.0fs", delay.doubleValue]);
+            });
+        }
     });
     int code = horizon_ios_start(home.fileSystemRepresentation);
     NSLog(@"[Horizon] 游戏循环结束 code=%d", code);
