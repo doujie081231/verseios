@@ -344,20 +344,30 @@ pub(crate) fn handle_nonuser_event(mtm: MainThreadMarker, event: EventWrapper) {
 /// 而 `Renderer::new` 的协程状态比这更大 —— 连「构造 future」这一步都会踩爆栈保护页
 /// （崩溃报告是 KERN_PROTECTION_FAILURE）。装箱没用（临时值照样落在栈上），
 /// 所以在 32MB 栈的临时线程上构造并驱动它，主线程只等结果。
+///
+/// 说明：这里刻意绕开 `Send` 约束 —— 渲染器/Metal 句柄类型不一定满足 `Send`，
+/// 但主线程在 join 期间完全阻塞、临时线程结束后才使用结果，不存在真正的并发。
+/// 用一个 `unsafe impl Send` 的包装把值带过线程边界。
+struct VerseSend<T>(T);
+unsafe impl<T> Send for VerseSend<T> {}
+
 fn block_on_big_stack<F, Fut>(make: F) -> Fut::Output
 where
-    F: FnOnce() -> Fut + Send,
+    F: FnOnce() -> Fut,
     Fut: std::future::Future,
-    Fut::Output: Send,
 {
     eprintln!("[Renderer] 在 32MB 栈线程上构造并驱动渲染器");
+    let make = VerseSend(make);
     std::thread::scope(|scope| {
-        std::thread::Builder::new()
+        let handle = std::thread::Builder::new()
             .stack_size(32 * 1024 * 1024)
-            .spawn_scoped(scope, move || pollster::block_on(make()))
-            .expect("启动渲染线程失败")
-            .join()
-            .expect("渲染线程 panic")
+            .spawn_scoped(scope, move || {
+                let VerseSend(make) = make;
+                VerseSend(pollster::block_on(make()))
+            })
+            .expect("启动渲染线程失败");
+        let VerseSend(out) = handle.join().expect("渲染线程 panic");
+        out
     })
 }''',
      "iOS 主线程栈只有 1MB，把 Renderer::new 放到 32MB 栈的线程上构造+驱动"),
