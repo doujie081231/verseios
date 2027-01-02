@@ -263,6 +263,7 @@ jobs:
       - name: Build app (unsigned)
         working-directory: iosApp
         run: |
+          set -o pipefail
           xcodebuild \
             -project VerseIOS.xcodeproj \
             -scheme VerseLauncherIOS \
@@ -272,7 +273,27 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            build
+            build 2>&1 | tee xcode-build.log
+
+      # 与 Kotlin 那步同样的理由：Actions 日志下载需要 admin，把 xcodebuild 的报错外泄成注解
+      - name: Publish Xcode build errors as annotations
+        if: failure()
+        working-directory: iosApp
+        run: |
+          python3 - <<'PY'
+          import pathlib, re
+          log = pathlib.Path("xcode-build.log")
+          if not log.exists():
+              raise SystemExit(0)
+          lines = log.read_text(errors="replace").splitlines()
+          picked = [l for l in lines
+                    if re.search(r"error:|Undefined symbols?|ld: |clang: error|** BUILD FAILED", l)]
+          if not picked:
+              picked = lines[-60:]
+          msg = "\n".join(picked)[-3500:]
+          esc = msg.replace("%", "%25").replace("\r", "").replace("\n", "%0A")
+          print(f"::error title=xcodebuild::{esc}")
+          PY
 
       # 把引擎资源、Java 侧 jar、dylib 与 JRE 放进 App 包
       - name: Assemble app bundle
