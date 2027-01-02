@@ -1,52 +1,119 @@
-diff --git a/Natives/MinecraftResourceDownloadTask.m b/Natives/MinecraftResourceDownloadTask.m
-index ee1f40f..6718c9f 100644
+﻿diff --git a/Natives/MinecraftResourceDownloadTask.m b/Natives/MinecraftResourceDownloadTask.m
+index ee1f40f..a32f023 100644
 --- a/Natives/MinecraftResourceDownloadTask.m
 +++ b/Natives/MinecraftResourceDownloadTask.m
-@@ -10,6 +10,34 @@
- #import "ios_uikit_bridge.h"
- #import "utils.h"
- 
-+// Verse: 国内网络直连 Mojang CDN 经常超时，统一改写为 BMCLAPI 镜像
-+static NSString *verseMirrorURL(NSString *url) {
-+    if (![url isKindOfClass:NSString.class]) {
-+        return url;
-+    }
-+    NSArray<NSString *> *mojangHosts = @[
-+        @"https://piston-meta.mojang.com",
-+        @"https://launchermeta.mojang.com",
-+        @"https://launcher.mojang.com",
-+        @"https://piston-data.mojang.com"
-+    ];
-+    for (NSString *host in mojangHosts) {
-+        if ([url hasPrefix:host]) {
-+            return [url stringByReplacingOccurrencesOfString:host
-+                                                   withString:@"https://bmclapi2.bangbang93.com"];
-+        }
-+    }
-+    if ([url hasPrefix:@"https://libraries.minecraft.net"]) {
-+        return [url stringByReplacingOccurrencesOfString:@"https://libraries.minecraft.net"
-+                                               withString:@"https://bmclapi2.bangbang93.com/maven"];
-+    }
-+    if ([url hasPrefix:@"https://resources.download.minecraft.net"]) {
-+        return [url stringByReplacingOccurrencesOfString:@"https://resources.download.minecraft.net"
-+                                               withString:@"https://bmclapi2.bangbang93.com/assets"];
-+    }
-+    return url;
-+}
-+
- @interface MinecraftResourceDownloadTask ()
+@@ -14,6 +14,54 @@
  @property AFURLSessionManager* manager;
  @end
-@@ -40,7 +68,7 @@
-     }
  
++// Verse: 国内网络直连 Mojang CDN 经常超时，统一改写为 BMCLAPI 镜像；
++// 但镜像域名本身也可能解析失败（实测 bmclapi2 在部分网络直接 NXDOMAIN，
++// 报错就是「未能找到使用指定主机名的服务器」），所以每个地址都准备
++// 「镜像 bmclapi2 → 镜像 bmclapi（旧入口）→ 官方原始地址」三个候选，失败自动换下一个。
++static NSArray<NSString *> *verseURLCandidates(NSString *url) {
++    if (![url isKindOfClass:NSString.class]) {
++        return @[];
++    }
++    // 规则：官方前缀 -> 镜像路径前缀（maven / assets 需要换路径而不是整段替换）
++    NSArray<NSArray<NSString *> *> *rules = @[
++        @[@"https://piston-meta.mojang.com", @""],
++        @[@"https://launchermeta.mojang.com", @""],
++        @[@"https://launcher.mojang.com", @""],
++        @[@"https://piston-data.mojang.com", @""],
++        @[@"https://libraries.minecraft.net", @"/maven"],
++        @[@"https://resources.download.minecraft.net", @"/assets"],
++    ];
++    for (NSArray<NSString *> *rule in rules) {
++        NSString *host = rule[0];
++        if (![url hasPrefix:host]) {
++            continue;
++        }
++        NSString *path = [rule[1] stringByAppendingString:[url substringFromIndex:host.length]];
++        return @[
++            [@"https://bmclapi2.bangbang93.com" stringByAppendingString:path],
++            [@"https://bmclapi.bangbang93.com" stringByAppendingString:path],
++            url,
++        ];
++    }
++    return @[url];
++}
++
++/// 这些错误说明「这个地址本身用不了」，换下一个候选还有机会
++static BOOL verseErrorIsRetryable(NSError *error) {
++    switch (error.code) {
++        case NSURLErrorCannotFindHost:
++        case NSURLErrorDNSLookupFailed:
++        case NSURLErrorCannotConnectToHost:
++        case NSURLErrorTimedOut:
++        case NSURLErrorNetworkConnectionLost:
++        case NSURLErrorNotConnectedToInternet:
++        case NSURLErrorSecureConnectionFailed:
++            return YES;
++        default:
++            return NO;
++    }
++}
++
+ @implementation MinecraftResourceDownloadTask
+ 
+ - (instancetype)init {
+@@ -38,13 +86,28 @@
+     } else if (![self checkAccessWithDialog:YES]) {
+         return nil;
+     }
++    return [self createDownloadTaskForCandidates:verseURLCandidates(url)
++                                           index:0
++                                            size:size
++                                             sha:sha
++                                         altName:altName
++                                          toPath:path
++                                         success:success];
++}
+ 
++/// 真正建任务的地方：candidates 是同一文件的多个可用地址，失败时按 index 依次换下一个。
++- (NSURLSessionDownloadTask *)createDownloadTaskForCandidates:(NSArray<NSString *> *)candidates index:(NSUInteger)index size:(NSUInteger)size sha:(NSString *)sha altName:(NSString *)altName toPath:(NSString *)path success:(void (^)())success {
++    if (index >= candidates.count) {
++        [self finishDownloadWithErrorString:[NSString stringWithFormat:@"No reachable mirror for %@", altName ?: path.lastPathComponent]];
++        return nil;
++    }
++    NSString *url = candidates[index];
      NSString *name = altName ?: path.lastPathComponent;
--    NSURLRequest *request = [NSURLRequest requestWithURL:[NSURL URLWithString:url]];
-+    NSURLRequest *request = [NSURLRequest requestWithURL:[NSURL URLWithString:verseMirrorURL(url)]];
+     NSURLRequest *request = [NSURLRequest requestWithURL:[NSURL URLWithString:url]];
      __block NSProgress *progress;
      __block NSURLSessionDownloadTask *task = [self.manager downloadTaskWithRequest:request progress:nil
      destination:^NSURL * _Nonnull(NSURL * _Nonnull targetPath, NSURLResponse * _Nonnull response) {
-@@ -300,6 +328,7 @@
+-        NSLog(@"[MCDL] Downloading %@", name);
++        NSLog(@"[MCDL] Downloading %@ <- %@", name, url.host);
+         progress = [self.manager downloadProgressForTask:task];
+         if (!size && task) {
+             [self addDownloadTaskToProgress:task size:response.expectedContentLength];
+@@ -56,6 +119,17 @@
+     } completionHandler:^(NSURLResponse * _Nonnull response, NSURL * _Nullable filePath, NSError * _Nullable error) {
+         if (self.progress.cancelled) {
+             // Ignore any further errors
++        } else if (error != nil && verseErrorIsRetryable(error) && index + 1 < candidates.count) {
++            // 镜像域名解析不了 / 连不上：直接换下一个候选，不弹错
++            NSLog(@"[MCDL] %@ failed (%ld) on %@, retry with %@",
++                  name, (long)error.code, url.host, [NSURL URLWithString:candidates[index + 1]].host);
++            [self createDownloadTaskForCandidates:candidates
++                                            index:index + 1
++                                             size:size
++                                              sha:sha
++                                          altName:altName
++                                           toPath:path
++                                          success:success];
+         } else if (error != nil) {
+             [self finishDownloadWithError:error file:name];
+         } else if (![self checkSHA:sha forFile:path altName:altName]) {
+@@ -65,7 +139,6 @@
+             if (success) success();
+         }
+     }];
+-
+     if (size && task) {
+         [self addDownloadTaskToProgress:task size:size];
+         [self.fileList addObject:name];
+@@ -300,6 +373,7 @@
  }
  
  - (void)finishDownloadWithErrorString:(NSString *)error {
