@@ -32,6 +32,7 @@ static NSString *const kDerivedUrl = @"https://verselauncher.cn/download/horizon
 
 /// 打印当前所有 UIWindow 的关键状态，并在 winit 窗口「存在但没显示」时强制提到最前。
 /// 排查依据：引擎日志已经跑到 rest-ready，但界面上仍是启动器页 —— 说明窗口没上屏。
+/// （每次点击后还会由 1 秒心跳定时器持续调用，见 presentAndStart:）
 static void verseInspectAndRaiseWindows(NSString *tag) {
     UIApplication *app = UIApplication.sharedApplication;
     NSArray<UIWindow *> *windows = app.windows;
