@@ -91,14 +91,14 @@ jobs:
         run: |
           cd horizon
           set -o pipefail
-          cargo build --release --target aarch64-apple-ios -p horizon-ios 2>&1 | tee build.log
+          cargo build --profile fast --target aarch64-apple-ios -p horizon-ios 2>&1 | tee build.log
 
       - name: Upload the static lib
         if: success()
         uses: actions/upload-artifact@v4
         with:
           name: libhorizon_ios
-          path: horizon/target/aarch64-apple-ios/release/libhorizon_ios.a
+          path: horizon/target/aarch64-apple-ios/fast/libhorizon_ios.a
           if-no-files-found: error
 
       - name: Publish build errors as annotations

@@ -132,8 +132,8 @@ targets:
         LIBRARY_SEARCH_PATHS:
           - $(inherited)
           - $(SRCROOT)/../rust/sculk-ffi/target/aarch64-apple-ios/release
-          # Rust 版引擎（Horizon）：CI 在 horizon-port/build/target 下交叉编译
-          - $(SRCROOT)/../horizon-port/build/target/aarch64-apple-ios/release
+          # Rust 版引擎（Horizon）：CI 用上游的 [profile.fast] 在 horizon-port/build/target 下交叉编译
+          - $(SRCROOT)/../horizon-port/build/target/aarch64-apple-ios/fast
         OTHER_LDFLAGS:
           - $(inherited)
           - -ObjC
