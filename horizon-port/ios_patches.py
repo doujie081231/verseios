@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """Horizon 上游源码的 iOS 适配补丁。
 
 CI 每次 checkout 上游 pinned tag（Rayan-XOO/horizon android-v0.4.7）后运行本脚本：
@@ -340,24 +340,33 @@ pub(crate) fn handle_nonuser_event(mtm: MainThreadMarker, event: EventWrapper) {
      r'''use super::*;''',
      r'''use super::*;
 
-/// iOS 主线程栈只有 1MB：`pollster::block_on` 会把 `Renderer::new` 的整个协程状态
-/// （纹理/缓冲区等大局部变量都在里面）压在主线程栈上，宿主 App 一路嵌套下来正好踩爆
-/// 栈保护页（崩溃报告是 KERN_PROTECTION_FAILURE）。装箱后只留一个指针在栈上。
-/// 顺带打印协程状态大小，用来判断还剩多少栈余量。
-fn block_on_boxed<F: std::future::Future>(future: F) -> F::Output {
-    eprintln!(
-        "[Renderer] 协程状态 {} KB（主线程栈上限 1024 KB）",
-        std::mem::size_of::<F>() / 1024
-    );
-    pollster::block_on(Box::pin(future))
+/// iOS 主线程栈只有 1MB：实测进入 `Renderer::new` 之前主线程已用 685KB、只剩 323KB，
+/// 而 `Renderer::new` 的协程状态比这更大 —— 连「构造 future」这一步都会踩爆栈保护页
+/// （崩溃报告是 KERN_PROTECTION_FAILURE）。装箱没用（临时值照样落在栈上），
+/// 所以在 32MB 栈的临时线程上构造并驱动它，主线程只等结果。
+fn block_on_big_stack<F, Fut>(make: F) -> Fut::Output
+where
+    F: FnOnce() -> Fut + Send,
+    Fut: std::future::Future,
+    Fut::Output: Send,
+{
+    eprintln!("[Renderer] 在 32MB 栈线程上构造并驱动渲染器");
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(32 * 1024 * 1024)
+            .spawn_scoped(scope, move || pollster::block_on(make()))
+            .expect("启动渲染线程失败")
+            .join()
+            .expect("渲染线程 panic")
+    })
 }''',
-     "iOS 主线程栈只有 1MB，把 Renderer::new 的 future 装箱到堆上"),
+     "iOS 主线程栈只有 1MB，把 Renderer::new 放到 32MB 栈的线程上构造+驱动"),
     (HZ_LOADING_WIN,
      r'''    let mut renderer = pollster::block_on(Renderer::new(
         window,
         offscreen,
         &assets.pixels.get(),''',
-     r'''    let mut renderer = block_on_boxed(Renderer::new(
+     r'''    let mut renderer = block_on_big_stack(|| Renderer::new(
         window,
         offscreen,
         &assets.pixels.get(),''',
@@ -367,7 +376,7 @@ fn block_on_boxed<F: std::future::Future>(future: F) -> F::Output {
         window,
         offscreen,
         &[255, 255, 255, 255],''',
-     r'''    let mut renderer = block_on_boxed(Renderer::new(
+     r'''    let mut renderer = block_on_big_stack(|| Renderer::new(
         window,
         offscreen,
         &[255, 255, 255, 255],''',
