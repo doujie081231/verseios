@@ -100,7 +100,7 @@ diff --git a/Natives/MinecraftResourceDownloadTask.m b/Natives/MinecraftResource
 +        } else if (error != nil && verseErrorIsRetryable(error) && index + 1 < candidates.count) {
 +            // 镜像域名解析不了 / 连不上：换下一个候选，不要把错误弹给用户
 +            NSLog(@"[MCDL] %@ failed (%ld) on %@, retry with %@",
-+                  name, (long)error.code, url.host, [NSURL URLWithString:candidates[index + 1]].host);
++                  name, (long)error.code, [NSURL URLWithString:url].host, [NSURL URLWithString:candidates[index + 1]].host);
 +            [self createDownloadTaskForCandidates:candidates
 +                                            index:index + 1
 +                                             size:size
