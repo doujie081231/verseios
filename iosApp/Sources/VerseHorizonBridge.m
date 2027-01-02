@@ -20,6 +20,8 @@ extern int horizon_ios_prepare(const char *home, const char *derivedUrl);
 extern const char *horizon_ios_status(void);
 extern int horizon_ios_ready(const char *home);
 extern const char *horizon_ios_version(void);
+/// winit 导出：游戏窗口不在场景里时，把它的视图嵌进宿主窗口（见 ios_patches.py）。
+extern int verse_ios_attach_game_view(void);
 
 static NSString *const kVerseHostRequest = @"VerseHostRequest";
 static NSString *const kEngineVersionKey = @"verse.horizon.engine";
@@ -226,6 +228,12 @@ static BOOL gHorizonStarting = NO;
                                                 repeats:YES
                                                   block:^(NSTimer *timer) {
         tick += 1;
+        // winit 的 UIWindow 在启动器里上屏 1 秒后就会脱离场景（实测 2 -> 1），
+        // 所以每秒看一次：一旦不在场景里，就把游戏视图嵌进宿主窗口。
+        int attach = verse_ios_attach_game_view();
+        if (attach != 1) {
+            NSLog(@"[Horizon] tick %lu 游戏视图嵌入=%d", (unsigned long)tick, attach);
+        }
         if (tick <= 12 || tick % 15 == 0) {
             verseInspectAndRaiseWindows([NSString stringWithFormat:@"tick %lu", (unsigned long)tick]);
         }

@@ -230,10 +230,100 @@ PATCHES = [
     # 没有 windowScene，layer 不受场景管理，Metal 表面创建时会 SIGSEGV。
     # 这里在窗口创建后把它挂到当前活跃的 UIWindowScene 上。
     (WIT_WIN,
+     r'''pub struct Inner {''',
+     r'''// ---- Verse: 把游戏视图嵌进宿主启动器窗口 ----
+// 实测（latestlog / 崩溃报告）：winit 的 UIWindow 刚建好挂上场景时 UIApplication.windows
+// 是 2，1 秒后回到 1 —— 游戏窗口既不在 app.windows 也不在任何 scene.windows 里。
+// 也就是说嵌入式宿主下靠 UIWindow 自己上屏这条路走不通；之前「记住地址再拉回来」
+// 还因为窗口对象已失效，在 objc_msgSend 里指针认证崩溃（EXC_BAD_ACCESS / PAC failure）。
+//
+// 改成：把 winit 的视图直接塞进宿主窗口的视图树。宿主窗口本来就在屏幕上，
+// 视图进去就一定能画出来，不再依赖 winit 窗口自己的场景归属。
+static VERSE_GAME_WINDOW: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+unsafe fn verse_class_name(obj: *mut AnyObject) -> String {
+    extern "C" {
+        fn NSStringFromClass(cls: *mut AnyObject) -> *mut AnyObject;
+    }
+    if obj.is_null() {
+        return "nil".to_string();
+    }
+    let cls: *mut AnyObject = msg_send![obj, class];
+    let name = NSStringFromClass(cls);
+    if name.is_null() {
+        return "?".to_string();
+    }
+    let utf8: *const std::os::raw::c_char = msg_send![name, UTF8String];
+    if utf8.is_null() {
+        return "?".to_string();
+    }
+    std::ffi::CStr::from_ptr(utf8).to_string_lossy().into_owned()
+}
+
+/// 宿主每秒调用：窗口已经不在场景里时，把游戏视图嵌进宿主窗口。
+/// 返回 0=还没有游戏窗口，1=窗口本来就在场景里（不动），2=刚嵌入，3=没找到宿主窗口。
+#[unsafe(no_mangle)]
+pub extern "C" fn verse_ios_attach_game_view() -> i32 {
+    let addr = VERSE_GAME_WINDOW.load(std::sync::atomic::Ordering::Relaxed);
+    if addr == 0 {
+        return 0;
+    }
+    // SAFETY: 创建时 clone 出的 +1 引用被永久泄漏（一个进程最多几个窗口），
+    // 所以这个地址在进程结束前一直有效。
+    unsafe {
+        let game: *mut AnyObject = addr as *mut AnyObject;
+        let app: *mut AnyObject = msg_send![UIApplication::class(), sharedApplication];
+        if app.is_null() {
+            return 0;
+        }
+        let windows: *mut AnyObject = msg_send![app, windows];
+        let count: usize = msg_send![windows, count];
+        let mut host: *mut AnyObject = std::ptr::null_mut();
+        for i in 0..count {
+            let w: *mut AnyObject = msg_send![windows, objectAtIndex: i];
+            if w == game {
+                return 1;
+            }
+            if host.is_null() && !verse_class_name(w).contains("Winit") {
+                host = w;
+            }
+        }
+        if host.is_null() {
+            return 3;
+        }
+        let host_vc: *mut AnyObject = msg_send![host, rootViewController];
+        let game_vc: *mut AnyObject = msg_send![game, rootViewController];
+        if host_vc.is_null() || game_vc.is_null() {
+            return 0;
+        }
+        let host_view: *mut AnyObject = msg_send![host_vc, view];
+        let game_view: *mut AnyObject = msg_send![game_vc, view];
+        if host_view.is_null() || game_view.is_null() {
+            return 0;
+        }
+        let bounds: CGRect = msg_send![host_view, bounds];
+        let _: () = msg_send![game_view, setFrame: bounds];
+        let _: () = msg_send![game_view, setAutoresizingMask: 18usize];
+        let _: () = msg_send![host_view, addSubview: game_view];
+        eprintln!(
+            "[Winit] 已把游戏视图嵌入宿主窗口 {}x{}",
+            bounds.size.width, bounds.size.height
+        );
+        2
+    }
+}
+
+pub struct Inner {''',
+     "导出 verse_ios_attach_game_view：把 winit 视图嵌进宿主窗口（UIWindow 上屏在本宿主里不生效）"),
+    (WIT_WIN,
      r'''        let this: Retained<Self> = unsafe { msg_send_id![mtm.alloc(), initWithFrame: frame] };''',
      r'''        let this: Retained<Self> = unsafe { msg_send_id![mtm.alloc(), initWithFrame: frame] };
 
-        // 宿主是场景化 App：把窗口挂到活跃的 UIWindowScene 上。
+        // 记下这个窗口（clone 出的 +1 引用永久泄漏），宿主每秒用它把游戏视图嵌进自己窗口。
+        let leaked = Retained::into_raw(Retained::clone(&this)) as usize;
+        VERSE_GAME_WINDOW.store(leaked, std::sync::atomic::Ordering::Relaxed);
+
+        // 宿主是场景化 App：把窗口挂到活跃的 UIWindowScene 上（Metal 表面需要场景管理）。
         // 启动器的 Info.plist 只声明一个 UIWindowScene，所以取第一个即可；
         // 这里不引用 UIWindowScene 类型（objc2-ui-kit 未导出），直接用 AnyObject 传指针。
         unsafe {
@@ -241,26 +331,25 @@ PATCHES = [
             if !app.is_null() {
                 let scenes: *mut AnyObject = msg_send![app, connectedScenes];
                 let all: *mut AnyObject = msg_send![scenes, allObjects];
-                let count: usize = msg_send![all, count];
-                if count > 0 {
+                let scene_count: usize = msg_send![all, count];
+                if scene_count > 0 {
                     let scene: *mut AnyObject = msg_send![all, objectAtIndex: 0usize];
                     let _: () = msg_send![&*this, setWindowScene: scene];
                 }
-            }
-        }
-        // 宿主（启动器）自己已经有一个 key window：winit 只创建窗口、不上屏，
-        // 游戏画面就会一直被启动器盖住。这里在建窗口后立刻显示并设为 key。
-        unsafe {
-            let _: () = msg_send![&*this, setHidden: false];
-            let _: () = msg_send![&*this, makeKeyAndVisible];
-            let app: *mut AnyObject = msg_send![UIApplication::class(), sharedApplication];
-            if !app.is_null() {
+                let _: () = msg_send![&*this, setHidden: false];
+                let _: () = msg_send![&*this, makeKeyAndVisible];
                 let windows: *mut AnyObject = msg_send![app, windows];
-                let n: usize = msg_send![windows, count];
-                eprintln!("[Winit] UIWindow 创建并挂到场景完成，上屏后 windows={n}");
+                let count: usize = msg_send![windows, count];
+                let mut classes = String::new();
+                for i in 0..count {
+                    let w: *mut AnyObject = msg_send![windows, objectAtIndex: i];
+                    classes.push(' ');
+                    classes.push_str(&verse_class_name(w));
+                }
+                eprintln!("[Winit] UIWindow 创建并挂到场景完成，上屏后 windows={count}:{classes}");
             }
         }''',
-     "把 winit 窗口挂到宿主 UIWindowScene 并强制上屏（否则一直被启动器盖住）"),
+     "建窗口后记录指针（+1 泄漏引用），并打印窗口类名看它到底有没有进场景"),
     # ---- 关键：Poll 的「忙等定时器」会让主 run loop 永远进不了 wait ----
     # winit 用 0.1µs 的重复定时器模拟 Poll。只要有一个「已到期」的定时器存在，
     # CFRunLoop 就不会进入 sleeping 状态，于是：
