@@ -1,41 +1,105 @@
 diff --git a/Natives/MinecraftResourceDownloadTask.m b/Natives/MinecraftResourceDownloadTask.m
 --- a/Natives/MinecraftResourceDownloadTask.m
 +++ b/Natives/MinecraftResourceDownloadTask.m
-@@ -9,6 +9,54 @@
- #import "MinecraftResourceUtils.h"
+@@ -10,6 +10,119 @@
  #import "ios_uikit_bridge.h"
  #import "utils.h"
-+
+ 
 +// Verse: 国内网络直连 Mojang CDN 经常超时，统一改写为 BMCLAPI 镜像；
-+// 但镜像域名本身也可能解析失败（实测 bmclapi2 在部分网络直接 NXDOMAIN，
-+// 报错就是「未能找到使用指定主机名的服务器」），所以每个地址都给出
-+// 「bmclapi2 → bmclapi（旧入口）→ 官方原始地址」三级候选，失败自动换下一个。
++// 但镜像域名本身也可能解析失败（实测 bmclapi2 在部分网络直接 NXDOMAIN），
++// 所以每个地址都给出少数几个候选，按顺序试、首个成功即止（ZL2 的做法，不做测速）。
++//
++// 顺序对齐 ZL2 与 Android 侧 MirrorSourceManager 的实测结论：
++//  - assets：官方优先。BMCLAPI 的 /assets 会把每个请求 302 到第三方节点，
++//    实测 12 并发下官方 12/12 成功（1.68s），BMCLAPI 只有 2/12（13.35s）；
++//    「镜像优先」正是资源阶段只有几百 KB/s 的原因。
++//  - libraries：BMCLAPI → 阿里云 Maven（BMCLAPI 对部分旧库返回 403）→ 官方。
++//  - 版本清单 / json / client jar：BMCLAPI 两个入口 → 官方。
++//
++// 另外把「DNS 失败的 host」缓存 60 秒后跳过（ZL2 同款），否则几千个资源文件
++// 每个都要白等一次解析失败。
++static NSMutableDictionary<NSString *, NSNumber *> *verseDNSFailCache(void) {
++    static NSMutableDictionary *cache;
++    static dispatch_once_t once;
++    dispatch_once(&once, ^{ cache = [NSMutableDictionary new]; });
++    return cache;
++}
++
++static BOOL verseHostRecentlyFailed(NSString *host) {
++    if (host.length == 0) {
++        return NO;
++    }
++    NSMutableDictionary *cache = verseDNSFailCache();
++    @synchronized (cache) {
++        NSNumber *until = cache[host];
++        if (until == nil) {
++            return NO;
++        }
++        if (until.doubleValue <= NSDate.date.timeIntervalSince1970) {
++            [cache removeObjectForKey:host];
++            return NO;
++        }
++        return YES;
++    }
++}
++
++static void verseRememberHostFailure(NSString *host) {
++    if (host.length == 0) {
++        return;
++    }
++    NSMutableDictionary *cache = verseDNSFailCache();
++    @synchronized (cache) {
++        cache[host] = @(NSDate.date.timeIntervalSince1970 + 60.0);
++    }
++}
++
 +static NSArray<NSString *> *verseURLCandidates(NSString *url) {
 +    if (![url isKindOfClass:NSString.class]) {
 +        return @[];
 +    }
-+    // 官方前缀 -> 镜像路径前缀（libraries / assets 是换路径而不是整段替换）
-+    NSArray<NSArray<NSString *> *> *rules = @[
-+        @[@"https://piston-meta.mojang.com", @""],
-+        @[@"https://launchermeta.mojang.com", @""],
-+        @[@"https://launcher.mojang.com", @""],
-+        @[@"https://piston-data.mojang.com", @""],
-+        @[@"https://libraries.minecraft.net", @"/maven"],
-+        @[@"https://resources.download.minecraft.net", @"/assets"],
-+    ];
-+    for (NSArray<NSString *> *rule in rules) {
-+        NSString *host = rule[0];
-+        if (![url hasPrefix:host]) {
-+            continue;
-+        }
-+        NSString *path = [rule[1] stringByAppendingString:[url substringFromIndex:host.length]];
-+        return @[
-+            [@"https://bmclapi2.bangbang93.com" stringByAppendingString:path],
-+            [@"https://bmclapi.bangbang93.com" stringByAppendingString:path],
++    NSString *const kAssets = @"https://resources.download.minecraft.net";
++    NSString *const kLibraries = @"https://libraries.minecraft.net";
++    NSArray<NSString *> *candidates = nil;
++    if ([url hasPrefix:kAssets]) {
++        NSString *path = [@"/assets" stringByAppendingString:[url substringFromIndex:kAssets.length]];
++        candidates = @[url, [@"https://bmclapi2.bangbang93.com" stringByAppendingString:path]];
++    } else if ([url hasPrefix:kLibraries]) {
++        NSString *tail = [url substringFromIndex:kLibraries.length];
++        candidates = @[
++            [@"https://bmclapi2.bangbang93.com/maven" stringByAppendingString:tail],
++            [@"https://maven.aliyun.com/repository/public" stringByAppendingString:tail],
 +            url,
 +        ];
++    } else {
++        NSArray<NSString *> *mojangHosts = @[
++            @"https://piston-meta.mojang.com",
++            @"https://piston-data.mojang.com",
++            @"https://launchermeta.mojang.com",
++            @"https://launcher.mojang.com",
++        ];
++        for (NSString *host in mojangHosts) {
++            if (![url hasPrefix:host]) {
++                continue;
++            }
++            NSString *path = [url substringFromIndex:host.length];
++            candidates = @[
++                [@"https://bmclapi2.bangbang93.com" stringByAppendingString:path],
++                [@"https://bmclapi.bangbang93.com" stringByAppendingString:path],
++                url,
++            ];
++            break;
++        }
 +    }
-+    return @[url];
++    if (candidates == nil) {
++        return @[url];
++    }
++    NSMutableArray<NSString *> *usable = [NSMutableArray arrayWithCapacity:candidates.count];
++    for (NSString *candidate in candidates) {
++        if (!verseHostRecentlyFailed([NSURL URLWithString:candidate].host)) {
++            [usable addObject:candidate];
++        }
++    }
++    return usable.count > 0 ? usable : candidates;
 +}
 +
 +/// 这些错误说明「这个地址本身用不了」，换下一个候选还有机会
@@ -53,10 +117,22 @@ diff --git a/Natives/MinecraftResourceDownloadTask.m b/Natives/MinecraftResource
 +            return NO;
 +    }
 +}
- 
++
  @interface MinecraftResourceDownloadTask ()
  @property AFURLSessionManager* manager;
-@@ -37,7 +85,36 @@
+ @end
+@@ -21,6 +134,10 @@
+     // TODO: implement background download
+     NSURLSessionConfiguration *configuration = [NSURLSessionConfiguration defaultSessionConfiguration];
+     configuration.timeoutIntervalForRequest = 86400;
++    // Verse: 资源是成千上万个小文件（assets/lang/sounds），NSURLSession 默认每个 host
++    // 只开 6 条连接，实际体感就是「下载到一半超级慢」；按 ZL2 的窗口放开并发。
++    configuration.HTTPMaximumConnectionsPerHost = 64;
++    configuration.HTTPShouldUsePipelining = NO;
+     //backgroundSessionConfigurationWithIdentifier:@"net.kdt.pojavlauncher.downloadtask"];
+     self.manager = [[AFURLSessionManager alloc] initWithSessionConfiguration:configuration];
+     self.fileList = [NSMutableArray new];
+@@ -37,7 +154,36 @@
          return nil;
      }
  
@@ -93,7 +169,7 @@ diff --git a/Natives/MinecraftResourceDownloadTask.m b/Natives/MinecraftResource
      NSURLRequest *request = [NSURLRequest requestWithURL:[NSURL URLWithString:url]];
      __block NSProgress *progress;
      __block NSURLSessionDownloadTask *task = [self.manager downloadTaskWithRequest:request progress:nil
-@@ -54,6 +131,22 @@
+@@ -54,6 +200,24 @@
      } completionHandler:^(NSURLResponse * _Nonnull response, NSURL * _Nullable filePath, NSError * _Nullable error) {
          if (self.progress.cancelled) {
              // Ignore any further errors
@@ -101,6 +177,8 @@ diff --git a/Natives/MinecraftResourceDownloadTask.m b/Natives/MinecraftResource
 +            // 镜像域名解析不了 / 连不上：换下一个候选，不要把错误弹给用户
 +            NSLog(@"[MCDL] %@ failed (%ld) on %@, retry with %@",
 +                  name, (long)error.code, [NSURL URLWithString:url].host, [NSURL URLWithString:candidates[index + 1]].host);
++            // 记住这个 host 挂了（60s），后续文件直接跳过它（ZL2 同款 DNS 失败缓存）
++            verseRememberHostFailure([NSURL URLWithString:url].host);
 +            // 失败的任务在总进度里收尾，否则这部分永远差着，界面看着就是「下载卡住」
 +            progress.completedUnitCount = progress.totalUnitCount;
 +            NSURLSessionDownloadTask *retried = [self createDownloadTaskForCandidates:candidates
@@ -116,7 +194,7 @@ diff --git a/Natives/MinecraftResourceDownloadTask.m b/Natives/MinecraftResource
          } else if (error != nil) {
              [self finishDownloadWithError:error file:name];
          } else if (![self checkSHA:sha forFile:path altName:altName]) {
-@@ -239,10 +332,14 @@
+@@ -239,10 +403,14 @@
  
  - (void)downloadVersion:(NSDictionary *)version {
      [self prepareForDownload];
@@ -131,7 +209,7 @@ diff --git a/Natives/MinecraftResourceDownloadTask.m b/Natives/MinecraftResource
              // Drop the 1 byte we set initially
              self.progress.totalUnitCount--;
              self.textProgress.totalUnitCount--;
-@@ -283,6 +380,7 @@
+@@ -283,6 +451,7 @@
  #pragma mark - Utilities
  
  - (void)prepareForDownload {
@@ -139,7 +217,7 @@ diff --git a/Natives/MinecraftResourceDownloadTask.m b/Natives/MinecraftResource
      // Create a fake progress which is used to update completedUnitCount properly
      // (completedUnitCount does not update unless subprogress completes)
      self.textProgress = [NSProgress new];
-@@ -298,10 +396,21 @@
+@@ -298,10 +467,21 @@
  }
  
  - (void)finishDownloadWithErrorString:(NSString *)error {
