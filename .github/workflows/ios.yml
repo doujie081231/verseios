@@ -209,12 +209,9 @@ jobs:
           python3 horizon-port/ios_patches.py horizon
           rustup target add aarch64-apple-ios --toolchain stable
           cd horizon
-          # 上游 [profile.release] 是 lto="thin" + codegen-units=1，冷/增量编译都要 20 分钟以上；
-          # iOS 包这里换成上游自带的 [profile.fast]（lto=false、codegen-units=16、incremental），
-          # 编译时间大幅下降，运行时损失可以接受（Xcode 那一步本来也只占 1 分钟）。
-          cargo +stable build --profile fast --target aarch64-apple-ios -p horizon-ios \
+          cargo +stable build --release --target aarch64-apple-ios -p horizon-ios \
             --target-dir ../horizon-port/build/target
-          ls -lh ../horizon-port/build/target/aarch64-apple-ios/fast/libhorizon_ios.a
+          ls -lh ../horizon-port/build/target/aarch64-apple-ios/release/libhorizon_ios.a
 
       # 四个 JRE 合计约 200MB，缓存解压结果后无需每次重新下载
       - name: Cache iOS JREs
@@ -260,6 +257,14 @@ jobs:
         working-directory: iosApp
         run: xcodegen generate
 
+      # 链接前确认静态库真的在搜索路径里（profile 目录很容易搞错）
+      - name: Verify Rust static libs
+        run: |
+          for d in horizon-port/build/target/aarch64-apple-ios/*/; do
+            echo "== $d"; ls -lh "$d" | grep -E "libhorizon_ios|libsculk" || true
+          done
+          ls -lh rust/sculk-ffi/target/aarch64-apple-ios/release/libsculk_ffi.a || true
+
       - name: Build app (unsigned)
         working-directory: iosApp
         run: |
@@ -287,7 +292,8 @@ jobs:
               raise SystemExit(0)
           lines = log.read_text(errors="replace").splitlines()
           picked = [l for l in lines
-                    if re.search(r"error:|Undefined symbols?|ld: |clang: error|** BUILD FAILED", l)]
+                    if ("error:" in l or "Undefined symbol" in l or l.startswith("ld: ")
+                        or "BUILD FAILED" in l or "Command CompileSwift failed" in l)]
           if not picked:
               picked = lines[-60:]
           msg = "\n".join(picked)[-3500:]
