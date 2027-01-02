@@ -97,7 +97,18 @@ jobs:
           perl -0pi -e 's/^kotlin\.daemon\.jvmargs=.*$/kotlin.daemon.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=1g/m' gradle.properties
           grep -E "jvmargs" gradle.properties
 
+      # Kotlin 框架只有在 Kotlin 源码/构建脚本变化时才需要重编（实测 14 分钟）。
+      # 绝大多数迭代只动 horizon-port 补丁或 iosApp 里的原生代码，这时直接复用缓存产物，
+      # 单轮构建能从约 45 分钟压到 30 分钟以内。
+      - name: Cache Kotlin framework
+        id: kotlin-fw
+        uses: actions/cache@v4
+        with:
+          path: VerseIOS/build/bin/iosArm64/releaseFramework
+          key: kotlin-fw-${{ runner.os }}-v1-${{ hashFiles('VerseApp/src/**', 'VerseCore/src/**', 'VerseIOS/src/**', 'VerseLibrary/src/**', 'VerseShared/src/**', 'VerseUI/src/**', 'VerseUIKit/src/**', 'build.gradle.kts', 'settings.gradle.kts', 'gradle.properties', 'gradle/libs.versions.toml') }}
+
       - name: Build Kotlin framework (iosArm64)
+        if: steps.kotlin-fw.outputs.cache-hit != 'true'
         run: |
           chmod +x gradlew
           set -o pipefail
