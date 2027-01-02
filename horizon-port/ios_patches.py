@@ -343,13 +343,19 @@ pub(crate) fn handle_nonuser_event(mtm: MainThreadMarker, event: EventWrapper) {
 /// iOS 主线程栈只有 1MB：实测进入 `Renderer::new` 之前主线程已用 685KB、只剩 323KB，
 /// 而 `Renderer::new` 的协程状态比这更大 —— 连「构造 future」这一步都会踩爆栈保护页
 /// （崩溃报告是 KERN_PROTECTION_FAILURE）。装箱没用（临时值照样落在栈上），
-/// 所以在 32MB 栈的临时线程上构造并驱动它，主线程只等结果。
+/// 所以「构造 + 驱动」整段都放到 32MB 栈的临时线程里做。
 ///
-/// 说明：这里刻意绕开 `Send` 约束 —— 渲染器/Metal 句柄类型不一定满足 `Send`，
-/// 但主线程在 join 期间完全阻塞、临时线程结束后才使用结果，不存在真正的并发。
-/// 用一个 `unsafe impl Send` 的包装把值带过线程边界。
-struct VerseSend<T>(T);
-unsafe impl<T> Send for VerseSend<T> {}
+/// 用法必须是 `block_on_big_stack(|| pollster::block_on(Renderer::new(..)))`：
+/// future 会借用调用处的临时值，所以 block_on 必须在闭包体内完成。
+///
+/// 这里用裸指针把闭包和结果搬过线程边界：线程闭包只捕获一个 `usize`，
+/// 天然满足 `Send + 'scope`，从而绕开 `Renderer`/Metal 句柄不满足 `Send`
+/// 以及借用无法满足 `'static` 的问题。
+/// 安全性：主线程阻塞在 `join` 上，作用域结束前线程已退出，不存在真正的并发访问。
+struct VerseJob<F, O> {
+    make: Option<F>,
+    out: Option<O>,
+}
 
 fn block_on_big_stack<F, Fut>(make: F) -> Fut::Output
 where
@@ -357,18 +363,22 @@ where
     Fut: std::future::Future,
 {
     eprintln!("[Renderer] 在 32MB 栈线程上构造并驱动渲染器");
-    let make = VerseSend(make);
+    let mut job = VerseJob::<F, Fut::Output> { make: Some(make), out: None };
+    let addr = (&mut job as *mut VerseJob<F, Fut::Output>) as usize;
     std::thread::scope(|scope| {
-        let handle = std::thread::Builder::new()
+        std::thread::Builder::new()
             .stack_size(32 * 1024 * 1024)
             .spawn_scoped(scope, move || {
-                let VerseSend(make) = make;
-                VerseSend(pollster::block_on(make()))
+                // SAFETY: 该作用域内只有本线程访问这块数据，join 之后才会读结果。
+                let job = unsafe { &mut *(addr as *mut VerseJob<F, Fut::Output>) };
+                let make = job.make.take().expect("渲染任务被重复执行");
+                job.out = Some(pollster::block_on(make()));
             })
-            .expect("启动渲染线程失败");
-        let VerseSend(out) = handle.join().expect("渲染线程 panic");
-        out
-    })
+            .expect("启动渲染线程失败")
+            .join()
+            .expect("渲染线程 panic");
+    });
+    job.out.take().expect("渲染线程未产出结果")
 }''',
      "iOS 主线程栈只有 1MB，把 Renderer::new 放到 32MB 栈的线程上构造+驱动"),
     (HZ_LOADING_WIN,
@@ -376,21 +386,35 @@ where
         window,
         offscreen,
         &assets.pixels.get(),''',
-     r'''    let mut renderer = block_on_big_stack(|| Renderer::new(
+     r'''    let mut renderer = block_on_big_stack(|| pollster::block_on(Renderer::new(
         window,
         offscreen,
         &assets.pixels.get(),''',
      "同上：load 阶段的 loading 渲染器（build_renderer 里的 block_on）"),
     (HZ_LOADING_WIN,
+     r'''        shader_pack.frame(),
+        display,
+    ))?;''',
+     r'''        shader_pack.frame(),
+        display,
+    )))?;''',
+     "同上：补上 block_on_big_stack 的右括号（build_renderer 那处）"),
+    (HZ_LOADING_WIN,
      r'''    let mut renderer = pollster::block_on(Renderer::new(
         window,
         offscreen,
         &[255, 255, 255, 255],''',
-     r'''    let mut renderer = block_on_big_stack(|| Renderer::new(
+     r'''    let mut renderer = block_on_big_stack(|| pollster::block_on(Renderer::new(
         window,
         offscreen,
         &[255, 255, 255, 255],''',
      "同上：load 阶段的 loading 渲染器（boot 画面那一处 block_on）"),
+    (HZ_LOADING_WIN,
+     r'''        previous.map(|r| r.display_reading()).unwrap_or_default(),
+    ))?;''',
+     r'''        previous.map(|r| r.display_reading()).unwrap_or_default(),
+    )))?;''',
+     "同上：补上 block_on_big_stack 的右括号（boot 画面那处）"),
     (WIT_AS,
      r'''pub fn handle_wakeup_transition(mtm: MainThreadMarker) {
     let mut this = AppState::get_mut(mtm);''',
