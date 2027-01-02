@@ -344,6 +344,18 @@ pub struct Inner {''',
                 }
                 let _: () = msg_send![&*this, setHidden: false];
                 let _: () = msg_send![&*this, makeKeyAndVisible];
+                // 宿主是竖屏手机：游戏请求的是 1280x720，窗口比屏幕大好几倍，画面会被撑爆。
+                // 这里把窗口拉到屏幕边界（等价于上游 screen dance 里「修正尺寸」那部分）。
+                let screen = UIScreen::mainScreen(mtm);
+                let bounds = screen.bounds();
+                let _: () = msg_send![&*this, setFrame: bounds];
+                // 启动器窗口是 level 0：把游戏窗口提到 1，保证它压在启动器之上，
+                // 否则即使它是 key window，也可能被启动器的窗口盖住（现象是「还是启动器页面」）。
+                let _: () = msg_send![&*this, setWindowLevel: 1.0f64];
+                eprintln!(
+                    "[Winit] 窗口尺寸改为屏幕 {}x{}，windowLevel=1",
+                    bounds.size.width, bounds.size.height
+                );
                 let windows: *mut AnyObject = msg_send![app, windows];
                 let count: usize = msg_send![windows, count];
                 let mut classes = String::new();
@@ -537,6 +549,42 @@ where
         return vec![Backends::default()];
     }''',
      "iOS 渲染后端固定走 Metal（backend_order 补 ios 分支）"),
+    (HZ_GFX,
+     r'''        let acquired = if fg {
+            None
+        } else {
+            self.surface.as_ref().map(|s| s.get_current_texture())
+        };''',
+     r'''        let acquired = if fg {
+            None
+        } else {
+            self.surface.as_ref().map(|s| s.get_current_texture())
+        };
+        // Verse 诊断：iOS 上「引擎跑到 rest-ready、窗口也在场景里，但屏幕上还是启动器页面」，
+        // 必须先知道每帧到底有没有拿到 drawable —— Timeout/Occluded 表示 layer 没有可用
+        // drawable（画面永远不更新）；Success 说明在画，问题就在上屏/层级。
+        {
+            use core::sync::atomic::{AtomicUsize, Ordering};
+            static N: AtomicUsize = AtomicUsize::new(0);
+            let n = N.fetch_add(1, Ordering::Relaxed);
+            if n < 8 || n % 300 == 0 {
+                let kind = match &acquired {
+                    None => "offscreen",
+                    Some(wgpu::CurrentSurfaceTexture::Success(_)) => "success",
+                    Some(wgpu::CurrentSurfaceTexture::Suboptimal(_)) => "suboptimal",
+                    Some(wgpu::CurrentSurfaceTexture::Timeout) => "timeout",
+                    Some(wgpu::CurrentSurfaceTexture::Occluded) => "occluded",
+                    Some(wgpu::CurrentSurfaceTexture::Outdated) => "outdated",
+                    Some(wgpu::CurrentSurfaceTexture::Lost) => "lost",
+                    Some(_) => "other",
+                };
+                eprintln!(
+                    "[Gfx] 第 {n} 帧 acquire={kind} surface={}x{}",
+                    self.config.width, self.config.height
+                );
+            }
+        }''',
+     "诊断：打印每帧 drawable 获取结果（timeout/occluded 说明画面根本没更新）"),
     (WIT_AS,
      r'''        let screen = window.screen();
         let _: () = unsafe { msg_send![&window, setScreen: ptr::null::<AnyObject>()] };
