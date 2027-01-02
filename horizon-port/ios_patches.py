@@ -248,8 +248,19 @@ PATCHES = [
                 }
             }
         }
-        eprintln!("[Winit] UIWindow 创建并挂到场景完成");''',
-     "把 winit 创建的 UIWindow 关联到宿主 App 的 UIWindowScene"),
+        // 宿主（启动器）自己已经有一个 key window：winit 只创建窗口、不上屏，
+        // 游戏画面就会一直被启动器盖住。这里在建窗口后立刻显示并设为 key。
+        unsafe {
+            let _: () = msg_send![&*this, setHidden: false];
+            let _: () = msg_send![&*this, makeKeyAndVisible];
+            let app: *mut AnyObject = msg_send![UIApplication::class(), sharedApplication];
+            if !app.is_null() {
+                let windows: *mut AnyObject = msg_send![app, windows];
+                let n: usize = msg_send![windows, count];
+                eprintln!("[Winit] UIWindow 创建并挂到场景完成，上屏后 windows={n}");
+            }
+        }''',
+     "把 winit 窗口挂到宿主 UIWindowScene 并强制上屏（否则一直被启动器盖住）"),
     # ---- 关键：Poll 的「忙等定时器」会让主 run loop 永远进不了 wait ----
     # winit 用 0.1µs 的重复定时器模拟 Poll。只要有一个「已到期」的定时器存在，
     # CFRunLoop 就不会进入 sleeping 状态，于是：
