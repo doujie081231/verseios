@@ -110,9 +110,9 @@ diff --git a/Natives/MinecraftResourceDownloadTask.m b/Natives/MinecraftResource
 +                                                                             altName:altName
 +                                                                              toPath:path
 +                                                                             success:success];
-+            if (retried != nil && size > 0) {
-+                [self addDownloadTaskToProgress:retried size:size];
-+            }
++            // 注意：不能再把新任务的进度挂到父进度上 —— AFNetworking 已经把它挂过一次，
++            // 重复 addChild 会抛 NSInvalidArgumentException（was already the child of another progress）。
++            (void)retried;
          } else if (error != nil) {
              [self finishDownloadWithError:error file:name];
          } else if (![self checkSHA:sha forFile:path altName:altName]) {

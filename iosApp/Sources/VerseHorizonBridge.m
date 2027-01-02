@@ -35,7 +35,19 @@ static NSString *const kDerivedUrl = @"https://verselauncher.cn/download/horizon
 /// （每次点击后还会由 1 秒心跳定时器持续调用，见 presentAndStart:）
 static void verseInspectAndRaiseWindows(NSString *tag) {
     UIApplication *app = UIApplication.sharedApplication;
-    NSArray<UIWindow *> *windows = app.windows;
+    NSMutableArray<UIWindow *> *windows = [NSMutableArray arrayWithArray:app.windows];
+    // iOS 13+ 场景化 App：UIApplication.windows 经常拿不到宿主额外挂的窗口，
+    // 必须把各 UIWindowScene 的 windows 也并进来（实测 winit 窗口一度只剩它自己能拿到）。
+    for (UIScene *scene in app.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class]) {
+            continue;
+        }
+        for (UIWindow *extra in ((UIWindowScene *)scene).windows) {
+            if (![windows containsObject:extra]) {
+                [windows addObject:extra];
+            }
+        }
+    }
     NSLog(@"[Horizon] %@ windows=%lu key=%@", tag, (unsigned long)windows.count,
           NSStringFromClass(app.keyWindow.class));
     for (UIWindow *window in windows) {
