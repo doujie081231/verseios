@@ -352,27 +352,27 @@ pub(crate) fn handle_nonuser_event(mtm: MainThreadMarker, event: EventWrapper) {
 /// 天然满足 `Send + 'scope`，从而绕开 `Renderer`/Metal 句柄不满足 `Send`
 /// 以及借用无法满足 `'static` 的问题。
 /// 安全性：主线程阻塞在 `join` 上，作用域结束前线程已退出，不存在真正的并发访问。
-struct VerseJob<F, O> {
+struct VerseJob<F, T> {
     make: Option<F>,
-    out: Option<O>,
+    out: Option<T>,
 }
 
-fn block_on_big_stack<F, Fut>(make: F) -> Fut::Output
+/// `make` 里要包含 `pollster::block_on(..)`：线程闭包返回的是最终值，不是 future。
+fn block_on_big_stack<F, T>(make: F) -> T
 where
-    F: FnOnce() -> Fut,
-    Fut: std::future::Future,
+    F: FnOnce() -> T,
 {
     eprintln!("[Renderer] 在 32MB 栈线程上构造并驱动渲染器");
-    let mut job = VerseJob::<F, Fut::Output> { make: Some(make), out: None };
-    let addr = (&mut job as *mut VerseJob<F, Fut::Output>) as usize;
+    let mut job = VerseJob::<F, T> { make: Some(make), out: None };
+    let addr = (&mut job as *mut VerseJob<F, T>) as usize;
     std::thread::scope(|scope| {
         std::thread::Builder::new()
             .stack_size(32 * 1024 * 1024)
             .spawn_scoped(scope, move || {
                 // SAFETY: 该作用域内只有本线程访问这块数据，join 之后才会读结果。
-                let job = unsafe { &mut *(addr as *mut VerseJob<F, Fut::Output>) };
+                let job = unsafe { &mut *(addr as *mut VerseJob<F, T>) };
                 let make = job.make.take().expect("渲染任务被重复执行");
-                job.out = Some(pollster::block_on(make()));
+                job.out = Some(make());
             })
             .expect("启动渲染线程失败")
             .join()
