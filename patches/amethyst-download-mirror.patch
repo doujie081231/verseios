@@ -1,20 +1,32 @@
-﻿diff --git a/Natives/MinecraftResourceDownloadTask.m b/Natives/MinecraftResourceDownloadTask.m
-index ee1f40f..a32f023 100644
+diff --git a/Natives/MinecraftResourceDownloadTask.h b/Natives/MinecraftResourceDownloadTask.h
+index 7b73fbe..f6b150b 100644
+--- a/Natives/MinecraftResourceDownloadTask.h
++++ b/Natives/MinecraftResourceDownloadTask.h
+@@ -13,5 +13,7 @@
+ 
+ - (void)downloadVersion:(NSDictionary *)version;
+ - (void)downloadModpackFromAPI:(ModpackAPI *)api detail:(NSDictionary *)modDetail atIndex:(NSUInteger)selectedVersion;
++/// 取消当前下载：取消进度并终止所有 NSURLSession 任务
++- (void)cancelDownload;
+ 
+ @end
+diff --git a/Natives/MinecraftResourceDownloadTask.m b/Natives/MinecraftResourceDownloadTask.m
+index ee1f40f..6da4791 100644
 --- a/Natives/MinecraftResourceDownloadTask.m
 +++ b/Natives/MinecraftResourceDownloadTask.m
-@@ -14,6 +14,54 @@
- @property AFURLSessionManager* manager;
- @end
+@@ -10,6 +10,54 @@
+ #import "ios_uikit_bridge.h"
+ #import "utils.h"
  
 +// Verse: 国内网络直连 Mojang CDN 经常超时，统一改写为 BMCLAPI 镜像；
 +// 但镜像域名本身也可能解析失败（实测 bmclapi2 在部分网络直接 NXDOMAIN，
-+// 报错就是「未能找到使用指定主机名的服务器」），所以每个地址都准备
-+// 「镜像 bmclapi2 → 镜像 bmclapi（旧入口）→ 官方原始地址」三个候选，失败自动换下一个。
++// 报错就是「未能找到使用指定主机名的服务器」），所以每个地址都给出
++// 「bmclapi2 → bmclapi（旧入口）→ 官方原始地址」三级候选，失败自动换下一个。
 +static NSArray<NSString *> *verseURLCandidates(NSString *url) {
 +    if (![url isKindOfClass:NSString.class]) {
 +        return @[];
 +    }
-+    // 规则：官方前缀 -> 镜像路径前缀（maven / assets 需要换路径而不是整段替换）
++    // 官方前缀 -> 镜像路径前缀（libraries / assets 是换路径而不是整段替换）
 +    NSArray<NSArray<NSString *> *> *rules = @[
 +        @[@"https://piston-meta.mojang.com", @""],
 +        @[@"https://launchermeta.mojang.com", @""],
@@ -54,10 +66,10 @@ index ee1f40f..a32f023 100644
 +    }
 +}
 +
- @implementation MinecraftResourceDownloadTask
- 
- - (instancetype)init {
-@@ -38,13 +86,28 @@
+ @interface MinecraftResourceDownloadTask ()
+ @property AFURLSessionManager* manager;
+ @end
+@@ -38,13 +86,41 @@
      } else if (![self checkAccessWithDialog:YES]) {
          return nil;
      }
@@ -78,6 +90,19 @@ index ee1f40f..a32f023 100644
 +    }
 +    NSString *url = candidates[index];
      NSString *name = altName ?: path.lastPathComponent;
++    // 记录当前文件与阶段，供 Verse 下载弹窗展示（不参与实际下载逻辑）
++    NSString *verseStage = @"files";
++    if ([path hasSuffix:@".json"]) {
++        verseStage = @"version";
++    } else if ([path containsString:@"/assets/"]) {
++        verseStage = @"assets";
++    } else if ([path containsString:@"/libraries/"]) {
++        verseStage = @"libraries";
++    } else if ([path containsString:@"/versions/"] && [path hasSuffix:@".jar"]) {
++        verseStage = @"client";
++    }
++    [[NSUserDefaults standardUserDefaults] setObject:verseStage forKey:@"verse.engine.installStage"];
++    [[NSUserDefaults standardUserDefaults] setObject:name forKey:@"verse.engine.installFile"];
      NSURLRequest *request = [NSURLRequest requestWithURL:[NSURL URLWithString:url]];
      __block NSProgress *progress;
      __block NSURLSessionDownloadTask *task = [self.manager downloadTaskWithRequest:request progress:nil
@@ -87,12 +112,12 @@ index ee1f40f..a32f023 100644
          progress = [self.manager downloadProgressForTask:task];
          if (!size && task) {
              [self addDownloadTaskToProgress:task size:response.expectedContentLength];
-@@ -56,6 +119,17 @@
+@@ -56,6 +132,17 @@
      } completionHandler:^(NSURLResponse * _Nonnull response, NSURL * _Nullable filePath, NSError * _Nullable error) {
          if (self.progress.cancelled) {
              // Ignore any further errors
 +        } else if (error != nil && verseErrorIsRetryable(error) && index + 1 < candidates.count) {
-+            // 镜像域名解析不了 / 连不上：直接换下一个候选，不弹错
++            // 镜像域名解析不了 / 连不上：换下一个候选，不要把错误弹给用户
 +            NSLog(@"[MCDL] %@ failed (%ld) on %@, retry with %@",
 +                  name, (long)error.code, url.host, [NSURL URLWithString:candidates[index + 1]].host);
 +            [self createDownloadTaskForCandidates:candidates
@@ -105,19 +130,50 @@ index ee1f40f..a32f023 100644
          } else if (error != nil) {
              [self finishDownloadWithError:error file:name];
          } else if (![self checkSHA:sha forFile:path altName:altName]) {
-@@ -65,7 +139,6 @@
-             if (success) success();
-         }
-     }];
--
-     if (size && task) {
-         [self addDownloadTaskToProgress:task size:size];
-         [self.fileList addObject:name];
-@@ -300,6 +373,7 @@
+@@ -241,10 +328,14 @@
+ 
+ - (void)downloadVersion:(NSDictionary *)version {
+     [self prepareForDownload];
++    [[NSUserDefaults standardUserDefaults] setObject:@"version" forKey:@"verse.engine.installStage"];
+     [self downloadVersionMetadata:version success:^{
+         [self downloadAssetMetadataWithSuccess:^{
+             NSArray *libTasks = [self downloadClientLibraries];
+             NSArray *assetTasks = [self downloadClientAssets];
++            NSLog(@"[MCDL] version %@ queued: %lu libraries, %lu assets, total=%lld",
++                  self.metadata[@"id"], (unsigned long)libTasks.count,
++                  (unsigned long)assetTasks.count, (long long)self.progress.totalUnitCount);
+             // Drop the 1 byte we set initially
+             self.progress.totalUnitCount--;
+             self.textProgress.totalUnitCount--;
+@@ -285,6 +376,7 @@
+ #pragma mark - Utilities
+ 
+ - (void)prepareForDownload {
++    [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"verse.engine.lastError"];
+     // Create a fake progress which is used to update completedUnitCount properly
+     // (completedUnitCount does not update unless subprogress completes)
+     self.textProgress = [NSProgress new];
+@@ -300,12 +392,23 @@
  }
  
  - (void)finishDownloadWithErrorString:(NSString *)error {
 +    NSLog(@"[MCDL] FINAL ERROR: %@", error);
++    // 把真实错误带给外层（Verse 桥接层据此展示），否则只剩无文案的失败
++    [[NSUserDefaults standardUserDefaults] setObject:(error ?: @"下载失败")
++                                              forKey:@"verse.engine.lastError"];
++    [[NSUserDefaults standardUserDefaults] setObject:@"failed" forKey:@"verse.engine.installStage"];
      [self.progress cancel];
      [self.manager invalidateSessionCancelingTasks:YES resetSession:YES];
      showDialog(localize(@"Error", nil), error);
+     self.handleError();
+ }
+ 
++/// 供 Verse 取消正在进行的下载：取消进度并终止所有会话任务
++- (void)cancelDownload {
++    [self.progress cancel];
++    [self.manager invalidateSessionCancelingTasks:YES resetSession:YES];
++}
++
+ - (void)finishDownloadWithError:(NSError *)error file:(NSString *)file {
+     NSString *errorStr = [NSString stringWithFormat:localize(@"launcher.mcl.error_download", NULL), file, error.localizedDescription];
+     NSLog(@"[MCDL] Error: %@ %@", errorStr, NSThread.callStackSymbols);
