@@ -58,6 +58,12 @@ static void verseInspectAndRaiseWindows(NSString *tag) {
 - (void)handleRequest:(NSNotification *)notification;
 @end
 
+/// 入口重入闸门：horizon_ios_start 永不返回（内部是嵌套 CFRunLoopRun），
+/// 一旦被重复触发，第二次调用会嵌进第一次的 run loop 里，整条 Rust 调用链翻倍，
+/// 1MB 主线程栈必然溢出（崩溃报告里 horizon_ios_start 出现两层）。
+/// 用户连点卡片、或 Compose 重复发请求时都会踩到，所以这里只允许进入一次。
+static BOOL gHorizonStarting = NO;
+
 @implementation VerseHorizonBridge
 
 + (instancetype)shared {
@@ -167,6 +173,13 @@ static void verseInspectAndRaiseWindows(NSString *tag) {
             home = [self defaultHome];
         }
         [NSUserDefaults.standardUserDefaults setObject:home forKey:kHomeKey];
+        @synchronized (self) {
+            if (gHorizonStarting) {
+                NSLog(@"[Horizon] 已在启动/运行中，忽略重复的 start 请求");
+                return;
+            }
+            gHorizonStarting = YES;
+        }
         // 关键：不能把 horizon_ios_start 放进 dispatch 主队列的 block 里执行。
         // 主队列在「正在跑该队列的一个 block」期间不会再次被抽取，而 horizon_ios_start
         // 进去就再也不返回（内部是嵌套的 CFRunLoopRun），于是我们后面补发的生命周期通知
@@ -226,6 +239,9 @@ static void verseInspectAndRaiseWindows(NSString *tag) {
     });
     int code = horizon_ios_start(home.fileSystemRepresentation);
     NSLog(@"[Horizon] 游戏循环结束 code=%d", code);
+    @synchronized (self) {
+        gHorizonStarting = NO;
+    }
 }
 
 @end

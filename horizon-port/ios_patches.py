@@ -17,6 +17,7 @@ WIT_EL = "third_party/winit/src/platform_impl/ios/event_loop.rs"
 WIT_WIN = "third_party/winit/src/platform_impl/ios/window.rs"
 WIT_AS = "third_party/winit/src/platform_impl/ios/app_state.rs"
 HZ_LOADING_WIN = "crates/horizon-client/src/game/loading_window.rs"
+HZ_GFX = "crates/horizon-client-render/src/gfx.rs"
 
 # 首次准备流程要补的两个平台无关入口（iOS 走 C FFI，Android 走 JNI）
 IOS_SETUP_ENTRY = '''/// iOS 入口：在后台线程跑首次准备（与 nativeStart 等价），重复调用无副作用。
@@ -415,6 +416,21 @@ where
      r'''        previous.map(|r| r.display_reading()).unwrap_or_default(),
     )))?;''',
      "同上：补上 block_on_big_stack 的右括号（boot 画面那处）"),
+    # ---- 渲染后端：iOS 只有 Metal ----
+    # backend_order 只特殊处理了 macOS，iOS 会落到 `Auto => [VULKAN, GL]`：
+    # Vulkan 报「underlying handle is not available」，OpenGL 在 iOS 上根本没有，
+    # 于是渲染器永远起不来（日志：trying OpenGL ... 然后卡住）。
+    # 这里把 iOS 也归到「wgpu 默认后端」（我们的 horizon-port 只编了 metal feature）。
+    (HZ_GFX,
+     r'''    if os == "macos" || wgpu_backend {
+        return vec![Backends::default()];
+    }''',
+     r'''    // iOS 与 macOS 一样只有 Metal：wgpu 只编了 metal 后端，
+    // 走 Auto 的 [VULKAN, GL] 顺序只会得到「no graphics driver」而渲染器起不来。
+    if os == "macos" || os == "ios" || wgpu_backend {
+        return vec![Backends::default()];
+    }''',
+     "iOS 渲染后端固定走 Metal（backend_order 补 ios 分支）"),
     (WIT_AS,
      r'''pub fn handle_wakeup_transition(mtm: MainThreadMarker) {
     let mut this = AppState::get_mut(mtm);''',
