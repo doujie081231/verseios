@@ -629,6 +629,108 @@ where
     }
     let mut this = AppState::get_mut(mtm);''',
      "诊断：BeforeWaiting 观察者是否真的在跑（CA 提交与重绘都挂在这里）"),
+    # ---- 关键：iOS 后端只给「应用主动 request_redraw 过的窗口」发 RedrawRequested ----
+    # 引擎日志证明：窗口在场景里、key window、引擎跑到 rest-ready，但渲染器一次都没被调用
+    # （连 loading 阶段也没画）。Horizon 的事件循环按安卓后端写，那边 RedrawRequested 是
+    # 平台每帧自己发的，iOS 不会 —— 于是永远没有第一帧。这里在没有排队重绘时，
+    # 给所有 winit 窗口补一帧 RedrawRequested。
+    (WIT_AS,
+     r'''    let mut this = AppState::get_mut(mtm);
+    let redraw_events: Vec<EventWrapper> = this
+        .main_events_cleared_transition()
+        .into_iter()
+        .map(|window| {
+            EventWrapper::StaticEvent(Event::WindowEvent {
+                window_id: RootWindowId(window.id()),
+                event: WindowEvent::RedrawRequested,
+            })
+        })
+        .collect();
+    drop(this);
+
+    handle_nonuser_events(mtm, redraw_events);''',
+     r'''    let mut this = AppState::get_mut(mtm);
+    let mut redraw_events: Vec<EventWrapper> = this
+        .main_events_cleared_transition()
+        .into_iter()
+        .map(|window| {
+            EventWrapper::StaticEvent(Event::WindowEvent {
+                window_id: RootWindowId(window.id()),
+                event: WindowEvent::RedrawRequested,
+            })
+        })
+        .collect();
+    drop(this);
+
+    // Verse：队列为空就给所有 winit 窗口补一帧（见上面的说明）。
+    if redraw_events.is_empty() {
+        use objc2::ClassType as _;
+        let application: Retained<UIApplication> =
+            unsafe { objc2::msg_send_id![UIApplication::class(), sharedApplication] };
+        #[allow(deprecated)]
+        for window in application.windows().iter() {
+            if window.is_kind_of::<WinitUIWindow>() {
+                // SAFETY: 刚检查过类型，指针就是 WinitUIWindow
+                let window = unsafe {
+                    let ptr: *const UIWindow = window;
+                    let ptr: *const WinitUIWindow = ptr.cast();
+                    &*ptr
+                };
+                redraw_events.push(EventWrapper::StaticEvent(Event::WindowEvent {
+                    window_id: RootWindowId(window.id()),
+                    event: WindowEvent::RedrawRequested,
+                }));
+            }
+        }
+        {
+            use core::sync::atomic::{AtomicUsize, Ordering};
+            static N: AtomicUsize = AtomicUsize::new(0);
+            let n = N.fetch_add(1, Ordering::Relaxed);
+            if n < 6 || n % 240 == 0 {
+                eprintln!("[Winit] 补发 RedrawRequested 窗口数={}", redraw_events.len());
+            }
+        }
+    }
+
+    handle_nonuser_events(mtm, redraw_events);''',
+     "没有排队重绘时给所有 winit 窗口补一帧 RedrawRequested（否则引擎一帧都不画）"),
+    (WIT_AS,
+     r'''pub(crate) fn queue_gl_or_metal_redraw(mtm: MainThreadMarker, window: Retained<WinitUIWindow>) {
+    let mut this = AppState::get_mut(mtm);''',
+     r'''pub(crate) fn queue_gl_or_metal_redraw(mtm: MainThreadMarker, window: Retained<WinitUIWindow>) {
+    // 诊断：应用到底有没有主动 request_redraw（0 次说明它指望平台每帧自己发）
+    {
+        use core::sync::atomic::{AtomicUsize, Ordering};
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let n = N.fetch_add(1, Ordering::Relaxed);
+        if n < 6 || n % 600 == 0 {
+            eprintln!("[Winit] request_redraw #{n}");
+        }
+    }
+    let mut this = AppState::get_mut(mtm);''',
+     "诊断：应用是否主动 request_redraw"),
+    (HZ_GFX,
+     r'''        crate::sdk_post::capture(frame);''',
+     r'''        {
+            // 诊断：render 到底有没有被调用（引擎画没画第一帧）
+            use core::sync::atomic::{AtomicUsize, Ordering};
+            static N: AtomicUsize = AtomicUsize::new(0);
+            let n = N.fetch_add(1, Ordering::Relaxed);
+            if n < 5 || n % 120 == 0 {
+                eprintln!("[Gfx] render 进入 #{n}");
+            }
+        }
+        crate::sdk_post::capture(frame);''',
+     "诊断：render 是否被调用（判断引擎有没有出第一帧）"),
+    (WIT_WIN,
+     r'''        let gl_or_metal_backed =
+            view.isKindOfClass(class!(CAMetalLayer)) || view.isKindOfClass(class!(CAEAGLLayer));''',
+     r'''        let gl_or_metal_backed =
+            view.isKindOfClass(class!(CAMetalLayer)) || view.isKindOfClass(class!(CAEAGLLayer));
+        // 诊断：这个判定拿 UIView 去跟 CAMetalLayer 比，正常永远是 false，
+        // 于是 request_redraw 只会走 setNeedsDisplay（对 Metal 图层无效）。
+        eprintln!("[Winit] gl_or_metal_backed={gl_or_metal_backed}");''',
+     "诊断：gl_or_metal_backed 判定结果（false 表示 request_redraw 走的是无效的 setNeedsDisplay）"),
 ]
 
 
