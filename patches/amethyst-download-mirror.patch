@@ -93,7 +93,7 @@ diff --git a/Natives/MinecraftResourceDownloadTask.m b/Natives/MinecraftResource
      NSURLRequest *request = [NSURLRequest requestWithURL:[NSURL URLWithString:url]];
      __block NSProgress *progress;
      __block NSURLSessionDownloadTask *task = [self.manager downloadTaskWithRequest:request progress:nil
-@@ -54,6 +131,17 @@
+@@ -54,6 +131,22 @@
      } completionHandler:^(NSURLResponse * _Nonnull response, NSURL * _Nullable filePath, NSError * _Nullable error) {
          if (self.progress.cancelled) {
              // Ignore any further errors
@@ -101,17 +101,22 @@ diff --git a/Natives/MinecraftResourceDownloadTask.m b/Natives/MinecraftResource
 +            // 镜像域名解析不了 / 连不上：换下一个候选，不要把错误弹给用户
 +            NSLog(@"[MCDL] %@ failed (%ld) on %@, retry with %@",
 +                  name, (long)error.code, [NSURL URLWithString:url].host, [NSURL URLWithString:candidates[index + 1]].host);
-+            [self createDownloadTaskForCandidates:candidates
-+                                            index:index + 1
-+                                             size:size
-+                                              sha:sha
-+                                          altName:altName
-+                                           toPath:path
-+                                          success:success];
++            // 失败的任务在总进度里收尾，否则这部分永远差着，界面看着就是「下载卡住」
++            progress.completedUnitCount = progress.totalUnitCount;
++            NSURLSessionDownloadTask *retried = [self createDownloadTaskForCandidates:candidates
++                                                                               index:index + 1
++                                                                                size:size
++                                                                                 sha:sha
++                                                                             altName:altName
++                                                                              toPath:path
++                                                                             success:success];
++            if (retried != nil && size > 0) {
++                [self addDownloadTaskToProgress:retried size:size];
++            }
          } else if (error != nil) {
              [self finishDownloadWithError:error file:name];
          } else if (![self checkSHA:sha forFile:path altName:altName]) {
-@@ -239,10 +327,14 @@
+@@ -239,10 +332,14 @@
  
  - (void)downloadVersion:(NSDictionary *)version {
      [self prepareForDownload];
@@ -126,7 +131,7 @@ diff --git a/Natives/MinecraftResourceDownloadTask.m b/Natives/MinecraftResource
              // Drop the 1 byte we set initially
              self.progress.totalUnitCount--;
              self.textProgress.totalUnitCount--;
-@@ -283,6 +375,7 @@
+@@ -283,6 +380,7 @@
  #pragma mark - Utilities
  
  - (void)prepareForDownload {
@@ -134,7 +139,7 @@ diff --git a/Natives/MinecraftResourceDownloadTask.m b/Natives/MinecraftResource
      // Create a fake progress which is used to update completedUnitCount properly
      // (completedUnitCount does not update unless subprogress completes)
      self.textProgress = [NSProgress new];
-@@ -298,10 +391,21 @@
+@@ -298,10 +396,21 @@
  }
  
  - (void)finishDownloadWithErrorString:(NSString *)error {
