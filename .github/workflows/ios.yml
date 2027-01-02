@@ -209,9 +209,12 @@ jobs:
           python3 horizon-port/ios_patches.py horizon
           rustup target add aarch64-apple-ios --toolchain stable
           cd horizon
-          cargo +stable build --release --target aarch64-apple-ios -p horizon-ios \
+          # 上游 [profile.release] 是 lto="thin" + codegen-units=1，只要动补丁就要重编整棵
+          # 依赖树（实测 24 分钟）；iOS 包这里用上游自带的 [profile.fast]（lto=false、
+          # codegen-units=16、incremental），Xcode 链接本来也只占 1 分钟。
+          cargo +stable build --profile fast --target aarch64-apple-ios -p horizon-ios \
             --target-dir ../horizon-port/build/target
-          ls -lh ../horizon-port/build/target/aarch64-apple-ios/release/libhorizon_ios.a
+          ls -lh ../horizon-port/build/target/aarch64-apple-ios/fast/libhorizon_ios.a
 
       # 四个 JRE 合计约 200MB，缓存解压结果后无需每次重新下载
       - name: Cache iOS JREs
