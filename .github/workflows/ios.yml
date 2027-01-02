@@ -191,6 +191,7 @@ jobs:
       - name: Build Horizon engine (Rust, iosArm64)
         run: |
           set -e
+          set -o pipefail
           mkdir -p horizon/crates/horizon-ios horizon-port/build
           cp horizon-port/Cargo.toml horizon/crates/horizon-ios/
           cp -R horizon-port/src horizon/crates/horizon-ios/
@@ -213,8 +214,31 @@ jobs:
           # 依赖树（实测 24 分钟）；iOS 包这里用上游自带的 [profile.fast]（lto=false、
           # codegen-units=16、incremental），Xcode 链接本来也只占 1 分钟。
           cargo +stable build --profile fast --target aarch64-apple-ios -p horizon-ios \
-            --target-dir ../horizon-port/build/target
+            --target-dir ../horizon-port/build/target 2>&1 | tee ../horizon-build.log
           ls -lh ../horizon-port/build/target/aarch64-apple-ios/fast/libhorizon_ios.a
+
+      # 与 Kotlin 那步同样的理由：Actions 日志下载需要 admin，把 cargo 报错外泄成注解
+      - name: Publish Horizon build errors as annotations
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          import pathlib, re
+          log = pathlib.Path("horizon-build.log")
+          if not log.exists():
+              raise SystemExit(0)
+          text = re.sub(r"\x1b\[[0-9;]*m", "", log.read_text(errors="replace"))
+          lines = text.splitlines()
+          picked = []
+          for i, line in enumerate(lines):
+              if re.match(r"^error(\[[A-Z]+\d+\])?:", line) or line.startswith("error: could not compile"):
+                  picked.extend(lines[i:i + 12])
+                  picked.append("---")
+          if not picked:
+              picked = lines[-80:]
+          msg = "\n".join(picked)[-3500:]
+          esc = msg.replace("%", "%25").replace("\r", "").replace("\n", "%0A")
+          print(f"::error title=horizon rust::{esc}")
+          PY
 
       # 四个 JRE 合计约 200MB，缓存解压结果后无需每次重新下载
       - name: Cache iOS JREs

@@ -241,23 +241,25 @@ PATCHES = [
 // 视图进去就一定能画出来，不再依赖 winit 窗口自己的场景归属。
 static VERSE_GAME_WINDOW: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-unsafe fn verse_class_name(obj: *mut AnyObject) -> String {
+fn verse_class_name(obj: *mut AnyObject) -> String {
     extern "C" {
         fn NSStringFromClass(cls: *mut AnyObject) -> *mut AnyObject;
     }
-    if obj.is_null() {
-        return "nil".to_string();
+    unsafe {
+        if obj.is_null() {
+            return "nil".to_string();
+        }
+        let cls: *mut AnyObject = msg_send![obj, class];
+        let name = NSStringFromClass(cls);
+        if name.is_null() {
+            return "?".to_string();
+        }
+        let utf8: *const std::os::raw::c_char = msg_send![name, UTF8String];
+        if utf8.is_null() {
+            return "?".to_string();
+        }
+        std::ffi::CStr::from_ptr(utf8).to_string_lossy().into_owned()
     }
-    let cls: *mut AnyObject = msg_send![obj, class];
-    let name = NSStringFromClass(cls);
-    if name.is_null() {
-        return "?".to_string();
-    }
-    let utf8: *const std::os::raw::c_char = msg_send![name, UTF8String];
-    if utf8.is_null() {
-        return "?".to_string();
-    }
-    std::ffi::CStr::from_ptr(utf8).to_string_lossy().into_owned()
 }
 
 /// 宿主每秒调用：窗口已经不在场景里时，把游戏视图嵌进宿主窗口。
@@ -319,9 +321,13 @@ pub struct Inner {''',
      r'''        let this: Retained<Self> = unsafe { msg_send_id![mtm.alloc(), initWithFrame: frame] };''',
      r'''        let this: Retained<Self> = unsafe { msg_send_id![mtm.alloc(), initWithFrame: frame] };
 
-        // 记下这个窗口（clone 出的 +1 引用永久泄漏），宿主每秒用它把游戏视图嵌进自己窗口。
-        let leaked = Retained::into_raw(Retained::clone(&this)) as usize;
-        VERSE_GAME_WINDOW.store(leaked, std::sync::atomic::Ordering::Relaxed);
+        // 记下这个窗口：多克隆一份引用并永久泄漏，宿主拿到的地址在进程结束前都有效
+        // （winit 自己随时可能释放窗口，之前就是因为这个导致 objc_msgSend 指针认证崩溃）。
+        std::mem::forget(this.clone());
+        VERSE_GAME_WINDOW.store(
+            &*this as *const Self as usize,
+            std::sync::atomic::Ordering::Relaxed,
+        );
 
         // 宿主是场景化 App：把窗口挂到活跃的 UIWindowScene 上（Metal 表面需要场景管理）。
         // 启动器的 Info.plist 只声明一个 UIWindowScene，所以取第一个即可；
