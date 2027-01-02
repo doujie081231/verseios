@@ -20,6 +20,8 @@ extern int horizon_ios_prepare(const char *home, const char *derivedUrl);
 extern const char *horizon_ios_status(void);
 extern int horizon_ios_ready(const char *home);
 extern const char *horizon_ios_version(void);
+/// window.rs 补丁导出：把 winit 窗口重新挂回场景并上屏（返回 1 表示做过）
+extern int verse_ios_reassert_window(void);
 
 static NSString *const kVerseHostRequest = @"VerseHostRequest";
 static NSString *const kEngineVersionKey = @"verse.horizon.engine";
@@ -226,8 +228,12 @@ static BOOL gHorizonStarting = NO;
                                                 repeats:YES
                                                   block:^(NSTimer *timer) {
         tick += 1;
+        // winit 的窗口会在 did_finish_launching 的 screen dance 里被摘出场景
+        // （实测 windows 从 2 掉回 1），所以每秒重新挂回去一次。
+        int reasserted = verse_ios_reassert_window();
         if (tick <= 12 || tick % 15 == 0) {
-            verseInspectAndRaiseWindows([NSString stringWithFormat:@"tick %lu", (unsigned long)tick]);
+            verseInspectAndRaiseWindows([NSString stringWithFormat:@"tick %lu reassert=%d",
+                                                                   (unsigned long)tick, reasserted]);
         }
     }];
     [NSRunLoop.mainRunLoop addTimer:heartbeat forMode:NSRunLoopCommonModes];
