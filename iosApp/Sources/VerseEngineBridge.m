@@ -235,24 +235,47 @@ static NSString *verseRendererForVersion(NSString *versionId) {
     NSSet *extraTypes = [NSSet setWithArray:@[@"application/octet-stream", @"text/plain"]];
     manager.responseSerializer.acceptableContentTypes =
         [manager.responseSerializer.acceptableContentTypes setByAddingObjectsFromSet:extraTypes];
-    [manager GET:@"https://bmclapi2.bangbang93.com/mc/game/version_manifest_v2.json"
-      parameters:nil
-         headers:nil
-        progress:nil
-         success:^(NSURLSessionTask *task, NSDictionary *responseObject) {
-        remoteVersionList = [@[
-            @{@"id": @"latest-release", @"type": @"release"},
-            @{@"id": @"latest-snapshot", @"type": @"snapshot"}
-        ] mutableCopy];
-        [remoteVersionList addObjectsFromArray:responseObject[@"versions"]];
-        setPrefObject(@"internal.latest_version", responseObject[@"latest"]);
-        NSLog(@"[VerseEngine] version manifest loaded: %lu", (unsigned long)remoteVersionList.count);
-        [self startDownload:versionId];
-    } failure:^(NSURLSessionTask *task, NSError *error) {
-        NSLog(@"[VerseEngine] version manifest failed: %@", error.localizedDescription);
-        [self postState:@"error" message:error.localizedDescription progress:0];
-        showDialog(localize(@"Error", nil), error.localizedDescription);
-    }];
+    // 版本清单按顺序回退：国内网络对 mojang 官方域名的 DNS 经常直接 NXDOMAIN，
+    // 而 bmclapi 镜像偶尔也会整体不可用（日志里的「未能找到使用指定主机名的服务器」就是 DNS 失败）。
+    NSArray<NSString *> *manifestUrls = @[
+        @"https://bmclapi2.bangbang93.com/mc/game/version_manifest_v2.json",
+        @"https://bmclapi.bangbang93.com/mc/game/version_manifest_v2.json",
+        @"https://launchermeta.mojang.com/mc/game/version_manifest_v2.json",
+        @"https://piston-meta.mojang.com/mc/game/version_manifest_v2.json",
+    ];
+    __block void (^tryManifest)(NSUInteger);
+    __block NSString *lastError = nil;
+    tryManifest = ^(NSUInteger index) {
+        if (index >= manifestUrls.count) {
+            NSLog(@"[VerseEngine] version manifest failed on all hosts: %@", lastError);
+            [self postState:@"error" message:lastError ?: @"离线" progress:0];
+            showDialog(localize(@"Error", nil), lastError ?: localize(@"Error", nil));
+            return;
+        }
+        NSString *url = manifestUrls[index];
+        NSLog(@"[VerseEngine] version manifest try[%lu] %@", (unsigned long)index, url);
+        [manager GET:url
+          parameters:nil
+             headers:nil
+            progress:nil
+             success:^(NSURLSessionTask *task, NSDictionary *responseObject) {
+            remoteVersionList = [@[
+                @{@"id": @"latest-release", @"type": @"release"},
+                @{@"id": @"latest-snapshot", @"type": @"snapshot"}
+            ] mutableCopy];
+            [remoteVersionList addObjectsFromArray:responseObject[@"versions"]];
+            setPrefObject(@"internal.latest_version", responseObject[@"latest"]);
+            NSLog(@"[VerseEngine] version manifest loaded: %lu (from %@)",
+                  (unsigned long)remoteVersionList.count, url);
+            [self startDownload:versionId];
+        } failure:^(NSURLSessionTask *task, NSError *error) {
+            NSLog(@"[VerseEngine] version manifest try[%lu] failed: %@ (%ld)",
+                  (unsigned long)index, error.localizedDescription, (long)error.code);
+            lastError = error.localizedDescription;
+            tryManifest(index + 1);
+        }];
+    };
+    tryManifest(0);
 }
 
 /// 把当前 profile 指向目标版本；gameDir 用 "." 表示实例根目录，保持与 Android 版本隔离语义一致

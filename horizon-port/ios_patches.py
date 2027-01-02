@@ -16,6 +16,7 @@ SETUP = "crates/horizon-client/src/android_setup.rs"
 WIT_EL = "third_party/winit/src/platform_impl/ios/event_loop.rs"
 WIT_WIN = "third_party/winit/src/platform_impl/ios/window.rs"
 WIT_AS = "third_party/winit/src/platform_impl/ios/app_state.rs"
+HZ_LOADING_WIN = "crates/horizon-client/src/game/loading_window.rs"
 
 # 首次准备流程要补的两个平台无关入口（iOS 走 C FFI，Android 走 JNI）
 IOS_SETUP_ENTRY = '''/// iOS 入口：在后台线程跑首次准备（与 nativeStart 等价），重复调用无副作用。
@@ -291,8 +292,81 @@ PATCHES = [
     let mut this = AppState::get_mut(mtm);''',
      r'''pub fn did_finish_launching(mtm: MainThreadMarker) {
     eprintln!("[Winit] did_finish_launching 收到");
+    verse_stack_report("did_finish_launching");
     let mut this = AppState::get_mut(mtm);''',
      "诊断：确认宿主补发的 didFinishLaunching 通知被 winit 收到"),
+    # ---- 主线程栈：iOS 只有 1MB，宿主 App 里嵌套很深 ----
+    # 崩溃报告：SIGSEGV KERN_PROTECTION_FAILURE（栈保护页），最内层帧是
+    # horizon_client_render::gfx::Renderer::new 的协程状态 —— pollster::block_on 把整个
+    # future（含大缓冲区）放在栈上。这里把 future 装箱到堆，栈上只留指针。
+    # 同时打印栈用量，方便判断还剩多少余量。
+    (WIT_AS,
+     r'''pub(crate) fn handle_nonuser_event(mtm: MainThreadMarker, event: EventWrapper) {
+    handle_nonuser_events(mtm, std::iter::once(event))
+}''',
+     r'''fn verse_stack_report(tag: &str) {
+    extern "C" {
+        fn pthread_self() -> *mut core::ffi::c_void;
+        fn pthread_get_stackaddr_np(thread: *mut core::ffi::c_void) -> *mut core::ffi::c_void;
+        fn pthread_get_stacksize_np(thread: *mut core::ffi::c_void) -> usize;
+    }
+    let here = &tag as *const &str as usize;
+    // SAFETY: 只读当前线程的栈边界，不修改任何状态。
+    unsafe {
+        let thread = pthread_self();
+        let base = pthread_get_stackaddr_np(thread) as usize;
+        let size = pthread_get_stacksize_np(thread);
+        eprintln!(
+            "[Winit] 栈 {tag}: 已用 {} KB / 上限 {} KB",
+            base.saturating_sub(here) / 1024,
+            size / 1024
+        );
+    }
+}
+
+pub(crate) fn handle_nonuser_event(mtm: MainThreadMarker, event: EventWrapper) {
+    {
+        use core::sync::atomic::{AtomicUsize, Ordering};
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let n = N.fetch_add(1, Ordering::Relaxed);
+        if n < 4 {
+            verse_stack_report("nonuser_event");
+        }
+    }
+    handle_nonuser_events(mtm, std::iter::once(event))
+}''',
+     "诊断：打印主线程栈用量（iOS 主线程只有 1MB，Renderer::new 会踩栈保护页）"),
+    (HZ_LOADING_WIN,
+     r'''use super::*;''',
+     r'''use super::*;
+
+/// iOS 主线程栈只有 1MB：`pollster::block_on` 会把 `Renderer::new` 的整个协程状态
+/// （纹理/缓冲区等大局部变量都在里面）压在主线程栈上，宿主 App 一路嵌套下来正好踩爆
+/// 栈保护页（崩溃报告是 KERN_PROTECTION_FAILURE）。装箱后只留一个指针在栈上。
+fn block_on_boxed<F: std::future::Future>(future: F) -> F::Output {
+    pollster::block_on(Box::pin(future))
+}''',
+     "iOS 主线程栈只有 1MB，把 Renderer::new 的 future 装箱到堆上"),
+    (HZ_LOADING_WIN,
+     r'''    let mut renderer = pollster::block_on(Renderer::new(
+        window,
+        offscreen,
+        &assets.pixels.get(),''',
+     r'''    let mut renderer = block_on_boxed(Renderer::new(
+        window,
+        offscreen,
+        &assets.pixels.get(),''',
+     "同上：load 阶段的 loading 渲染器（build_renderer 里的 block_on）"),
+    (HZ_LOADING_WIN,
+     r'''    let mut renderer = pollster::block_on(Renderer::new(
+        window,
+        offscreen,
+        &[255, 255, 255, 255],''',
+     r'''    let mut renderer = block_on_boxed(Renderer::new(
+        window,
+        offscreen,
+        &[255, 255, 255, 255],''',
+     "同上：load 阶段的 loading 渲染器（boot 画面那一处 block_on）"),
     (WIT_AS,
      r'''pub fn handle_wakeup_transition(mtm: MainThreadMarker) {
     let mut this = AppState::get_mut(mtm);''',
