@@ -1,23 +1,11 @@
-diff --git a/Natives/MinecraftResourceDownloadTask.h b/Natives/MinecraftResourceDownloadTask.h
-index 7b73fbe..f6b150b 100644
---- a/Natives/MinecraftResourceDownloadTask.h
-+++ b/Natives/MinecraftResourceDownloadTask.h
-@@ -13,5 +13,7 @@
- 
- - (void)downloadVersion:(NSDictionary *)version;
- - (void)downloadModpackFromAPI:(ModpackAPI *)api detail:(NSDictionary *)modDetail atIndex:(NSUInteger)selectedVersion;
-+/// 取消当前下载：取消进度并终止所有 NSURLSession 任务
-+- (void)cancelDownload;
- 
- @end
 diff --git a/Natives/MinecraftResourceDownloadTask.m b/Natives/MinecraftResourceDownloadTask.m
-index ee1f40f..6da4791 100644
 --- a/Natives/MinecraftResourceDownloadTask.m
 +++ b/Natives/MinecraftResourceDownloadTask.m
-@@ -10,6 +10,54 @@
+@@ -9,6 +9,54 @@
+ #import "MinecraftResourceUtils.h"
  #import "ios_uikit_bridge.h"
  #import "utils.h"
- 
++
 +// Verse: 国内网络直连 Mojang CDN 经常超时，统一改写为 BMCLAPI 镜像；
 +// 但镜像域名本身也可能解析失败（实测 bmclapi2 在部分网络直接 NXDOMAIN，
 +// 报错就是「未能找到使用指定主机名的服务器」），所以每个地址都给出
@@ -65,14 +53,13 @@ index ee1f40f..6da4791 100644
 +            return NO;
 +    }
 +}
-+
+ 
  @interface MinecraftResourceDownloadTask ()
  @property AFURLSessionManager* manager;
- @end
-@@ -38,13 +86,41 @@
-     } else if (![self checkAccessWithDialog:YES]) {
+@@ -37,7 +85,36 @@
          return nil;
      }
+ 
 +    return [self createDownloadTaskForCandidates:verseURLCandidates(url)
 +                                           index:0
 +                                            size:size
@@ -81,7 +68,7 @@ index ee1f40f..6da4791 100644
 +                                          toPath:path
 +                                         success:success];
 +}
- 
++
 +/// 真正建任务的地方：candidates 是同一文件的多个可用地址，失败时按 index 依次换下一个。
 +- (NSURLSessionDownloadTask *)createDownloadTaskForCandidates:(NSArray<NSString *> *)candidates index:(NSUInteger)index size:(NSUInteger)size sha:(NSString *)sha altName:(NSString *)altName toPath:(NSString *)path success:(void (^)())success {
 +    if (index >= candidates.count) {
@@ -106,13 +93,7 @@ index ee1f40f..6da4791 100644
      NSURLRequest *request = [NSURLRequest requestWithURL:[NSURL URLWithString:url]];
      __block NSProgress *progress;
      __block NSURLSessionDownloadTask *task = [self.manager downloadTaskWithRequest:request progress:nil
-     destination:^NSURL * _Nonnull(NSURL * _Nonnull targetPath, NSURLResponse * _Nonnull response) {
--        NSLog(@"[MCDL] Downloading %@", name);
-+        NSLog(@"[MCDL] Downloading %@ <- %@", name, url.host);
-         progress = [self.manager downloadProgressForTask:task];
-         if (!size && task) {
-             [self addDownloadTaskToProgress:task size:response.expectedContentLength];
-@@ -56,6 +132,17 @@
+@@ -54,6 +131,17 @@
      } completionHandler:^(NSURLResponse * _Nonnull response, NSURL * _Nullable filePath, NSError * _Nullable error) {
          if (self.progress.cancelled) {
              // Ignore any further errors
@@ -130,7 +111,7 @@ index ee1f40f..6da4791 100644
          } else if (error != nil) {
              [self finishDownloadWithError:error file:name];
          } else if (![self checkSHA:sha forFile:path altName:altName]) {
-@@ -241,10 +328,14 @@
+@@ -239,10 +327,14 @@
  
  - (void)downloadVersion:(NSDictionary *)version {
      [self prepareForDownload];
@@ -145,7 +126,7 @@ index ee1f40f..6da4791 100644
              // Drop the 1 byte we set initially
              self.progress.totalUnitCount--;
              self.textProgress.totalUnitCount--;
-@@ -285,6 +376,7 @@
+@@ -283,6 +375,7 @@
  #pragma mark - Utilities
  
  - (void)prepareForDownload {
@@ -153,7 +134,7 @@ index ee1f40f..6da4791 100644
      // Create a fake progress which is used to update completedUnitCount properly
      // (completedUnitCount does not update unless subprogress completes)
      self.textProgress = [NSProgress new];
-@@ -300,12 +392,23 @@
+@@ -298,10 +391,21 @@
  }
  
  - (void)finishDownloadWithErrorString:(NSString *)error {
@@ -166,14 +147,23 @@ index ee1f40f..6da4791 100644
      [self.manager invalidateSessionCancelingTasks:YES resetSession:YES];
      showDialog(localize(@"Error", nil), error);
      self.handleError();
- }
- 
++}
++
 +/// 供 Verse 取消正在进行的下载：取消进度并终止所有会话任务
 +- (void)cancelDownload {
 +    [self.progress cancel];
 +    [self.manager invalidateSessionCancelingTasks:YES resetSession:YES];
-+}
-+
+ }
+ 
  - (void)finishDownloadWithError:(NSError *)error file:(NSString *)file {
-     NSString *errorStr = [NSString stringWithFormat:localize(@"launcher.mcl.error_download", NULL), file, error.localizedDescription];
-     NSLog(@"[MCDL] Error: %@ %@", errorStr, NSThread.callStackSymbols);
+diff --git a/Natives/MinecraftResourceDownloadTask.h b/Natives/MinecraftResourceDownloadTask.h
+--- a/Natives/MinecraftResourceDownloadTask.h
++++ b/Natives/MinecraftResourceDownloadTask.h
+@@ -13,5 +13,7 @@
+ 
+ - (void)downloadVersion:(NSDictionary *)version;
+ - (void)downloadModpackFromAPI:(ModpackAPI *)api detail:(NSDictionary *)modDetail atIndex:(NSUInteger)selectedVersion;
++/// 取消当前下载：取消进度并终止所有 NSURLSession 任务
++- (void)cancelDownload;
+ 
+ @end
