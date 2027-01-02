@@ -169,7 +169,7 @@ diff --git a/Natives/MinecraftResourceDownloadTask.m b/Natives/MinecraftResource
      NSURLRequest *request = [NSURLRequest requestWithURL:[NSURL URLWithString:url]];
      __block NSProgress *progress;
      __block NSURLSessionDownloadTask *task = [self.manager downloadTaskWithRequest:request progress:nil
-@@ -54,6 +200,24 @@
+@@ -54,6 +200,35 @@
      } completionHandler:^(NSURLResponse * _Nonnull response, NSURL * _Nullable filePath, NSError * _Nullable error) {
          if (self.progress.cancelled) {
              // Ignore any further errors
@@ -179,22 +179,33 @@ diff --git a/Natives/MinecraftResourceDownloadTask.m b/Natives/MinecraftResource
 +                  name, (long)error.code, [NSURL URLWithString:url].host, [NSURL URLWithString:candidates[index + 1]].host);
 +            // 记住这个 host 挂了（60s），后续文件直接跳过它（ZL2 同款 DNS 失败缓存）
 +            verseRememberHostFailure([NSURL URLWithString:url].host);
-+            // 失败的任务在总进度里收尾，否则这部分永远差着，界面看着就是「下载卡住」
-+            progress.completedUnitCount = progress.totalUnitCount;
-+            NSURLSessionDownloadTask *retried = [self createDownloadTaskForCandidates:candidates
-+                                                                               index:index + 1
-+                                                                                size:size
-+                                                                                 sha:sha
-+                                                                             altName:altName
-+                                                                              toPath:path
-+                                                                             success:success];
-+            // 注意：不能再把新任务的进度挂到父进度上 —— AFNetworking 已经把它挂过一次，
-+            // 重复 addChild 会抛 NSInvalidArgumentException（was already the child of another progress）。
-+            (void)retried;
++            // 这一步的字节数必须有人认领：DNS 失败的任务连 response 都没有，从没登记进父进度，
++            // 不补上的话总进度会永远差这几 MB —— 界面表现就是「下到一半不动了」，
++            // 之后再点重试时文件其实已在盘上，于是又立刻显示「下载完成」。
++            NSProgress *mirrorProgress = nil;
++            if (size > 0) {
++                mirrorProgress = [NSProgress progressWithTotalUnitCount:(int64_t)size];
++                [self.progress addChild:mirrorProgress withPendingUnitCount:(int64_t)size];
++            }
++            void (^chainSuccess)(void) = ^{
++                if (mirrorProgress != nil) {
++                    mirrorProgress.completedUnitCount = mirrorProgress.totalUnitCount;
++                }
++                if (success) {
++                    success();
++                }
++            };
++            [self createDownloadTaskForCandidates:candidates
++                                            index:index + 1
++                                             size:size
++                                              sha:sha
++                                          altName:altName
++                                           toPath:path
++                                          success:chainSuccess];
          } else if (error != nil) {
              [self finishDownloadWithError:error file:name];
          } else if (![self checkSHA:sha forFile:path altName:altName]) {
-@@ -239,10 +403,14 @@
+@@ -239,10 +414,14 @@
  
  - (void)downloadVersion:(NSDictionary *)version {
      [self prepareForDownload];
@@ -209,7 +220,7 @@ diff --git a/Natives/MinecraftResourceDownloadTask.m b/Natives/MinecraftResource
              // Drop the 1 byte we set initially
              self.progress.totalUnitCount--;
              self.textProgress.totalUnitCount--;
-@@ -283,6 +451,7 @@
+@@ -283,6 +462,7 @@
  #pragma mark - Utilities
  
  - (void)prepareForDownload {
@@ -217,7 +228,7 @@ diff --git a/Natives/MinecraftResourceDownloadTask.m b/Natives/MinecraftResource
      // Create a fake progress which is used to update completedUnitCount properly
      // (completedUnitCount does not update unless subprogress completes)
      self.textProgress = [NSProgress new];
-@@ -298,10 +467,21 @@
+@@ -298,10 +478,21 @@
  }
  
  - (void)finishDownloadWithErrorString:(NSString *)error {

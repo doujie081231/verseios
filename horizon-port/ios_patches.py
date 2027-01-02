@@ -230,45 +230,6 @@ PATCHES = [
     # 没有 windowScene，layer 不受场景管理，Metal 表面创建时会 SIGSEGV。
     # 这里在窗口创建后把它挂到当前活跃的 UIWindowScene 上。
     (WIT_WIN,
-     r'''use tracing::{debug, warn};''',
-     r'''use tracing::{debug, warn};
-
-// ---- Verse: 保留 winit 窗口，并允许宿主把它重新挂回场景 ----
-// 宿主（Compose 启动器）已经占了一个 scene/window；winit 建出来的窗口会在
-// did_finish_launching 的「screen dance」里被从场景摘掉（实测 UIApplication.windows
-// 从 2 掉回 1），于是游戏画面永远看不见。这里记住最后创建的窗口，
-// 并导出一个 C 入口，让 ObjC 桥每秒重新挂回场景 + 上屏。
-static VERSE_LAST_WINDOW: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
-
-/// 把最后创建的窗口重新挂到第一个 UIWindowScene 上并显示。返回 1 表示做过。
-#[unsafe(no_mangle)]
-pub extern "C" fn verse_ios_reassert_window() -> i32 {
-    let addr = VERSE_LAST_WINDOW.load(std::sync::atomic::Ordering::Relaxed);
-    if addr == 0 {
-        return 0;
-    }
-    // SAFETY: 地址只由本文件写入（窗口创建时），窗口由 winit 持有，不会提前释放。
-    unsafe {
-        let window = addr as *mut AnyObject;
-        let app: *mut AnyObject = msg_send![UIApplication::class(), sharedApplication];
-        if app.is_null() {
-            return 0;
-        }
-        let scenes: *mut AnyObject = msg_send![app, connectedScenes];
-        let all: *mut AnyObject = msg_send![scenes, allObjects];
-        let count: usize = msg_send![all, count];
-        if count > 0 {
-            let scene: *mut AnyObject = msg_send![all, objectAtIndex: 0usize];
-            let _: () = msg_send![window, setWindowScene: scene];
-        }
-        let _: () = msg_send![window, setHidden: false];
-        let _: () = msg_send![window, makeKeyAndVisible];
-    }
-    1
-}''',
-     "导出 verse_ios_reassert_window：让宿主能把 winit 窗口重新挂回场景"),
-    (WIT_WIN,
      r'''        let this: Retained<Self> = unsafe { msg_send_id![mtm.alloc(), initWithFrame: frame] };''',
      r'''        let this: Retained<Self> = unsafe { msg_send_id![mtm.alloc(), initWithFrame: frame] };
 
@@ -290,10 +251,6 @@ pub extern "C" fn verse_ios_reassert_window() -> i32 {
         // 宿主（启动器）自己已经有一个 key window：winit 只创建窗口、不上屏，
         // 游戏画面就会一直被启动器盖住。这里在建窗口后立刻显示并设为 key。
         unsafe {
-            VERSE_LAST_WINDOW.store(
-                &*this as *const Self as usize,
-                std::sync::atomic::Ordering::Relaxed,
-            );
             let _: () = msg_send![&*this, setHidden: false];
             let _: () = msg_send![&*this, makeKeyAndVisible];
             let app: *mut AnyObject = msg_send![UIApplication::class(), sharedApplication];
@@ -485,6 +442,22 @@ where
         return vec![Backends::default()];
     }''',
      "iOS 渲染后端固定走 Metal（backend_order 补 ios 分支）"),
+    (WIT_AS,
+     r'''        let screen = window.screen();
+        let _: () = unsafe { msg_send![&window, setScreen: ptr::null::<AnyObject>()] };
+        window.setScreen(&screen);
+
+        let controller = window.rootViewController();
+        window.setRootViewController(None);
+        window.setRootViewController(controller.as_deref());
+
+        window.makeKeyAndVisible();''',
+     r'''        // 嵌入式宿主（Compose 启动器）里这段「screen dance」是有害的：
+        // setScreen(nil) + 把 rootViewController 摘掉再挂回，会把窗口从 UIWindowScene
+        // 上摘出去，之后 UIApplication.windows 再也找不到它（实测 2 -> 1），游戏画面永远不显示。
+        // 宿主自己的 UIKit 早已初始化完（窗口尺寸/朝向都对），这里直接上屏即可。
+        window.makeKeyAndVisible();''',
+     "跳过 did_finish_launching 的 screen dance（它会把 winit 窗口摘出场景）"),
     (WIT_AS,
      r'''pub fn handle_wakeup_transition(mtm: MainThreadMarker) {
     let mut this = AppState::get_mut(mtm);''',
