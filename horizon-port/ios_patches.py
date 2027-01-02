@@ -343,7 +343,12 @@ pub(crate) fn handle_nonuser_event(mtm: MainThreadMarker, event: EventWrapper) {
 /// iOS 主线程栈只有 1MB：`pollster::block_on` 会把 `Renderer::new` 的整个协程状态
 /// （纹理/缓冲区等大局部变量都在里面）压在主线程栈上，宿主 App 一路嵌套下来正好踩爆
 /// 栈保护页（崩溃报告是 KERN_PROTECTION_FAILURE）。装箱后只留一个指针在栈上。
+/// 顺带打印协程状态大小，用来判断还剩多少栈余量。
 fn block_on_boxed<F: std::future::Future>(future: F) -> F::Output {
+    eprintln!(
+        "[Renderer] 协程状态 {} KB（主线程栈上限 1024 KB）",
+        std::mem::size_of::<F>() / 1024
+    );
     pollster::block_on(Box::pin(future))
 }''',
      "iOS 主线程栈只有 1MB，把 Renderer::new 的 future 装箱到堆上"),
