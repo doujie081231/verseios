@@ -731,6 +731,32 @@ where
         // 于是 request_redraw 只会走 setNeedsDisplay（对 Metal 图层无效）。
         eprintln!("[Winit] gl_or_metal_backed={gl_or_metal_backed}");''',
      "诊断：gl_or_metal_backed 判定结果（false 表示 request_redraw 走的是无效的 setNeedsDisplay）"),
+    (WIT_WIN,
+     r'''        if self.gl_or_metal_backed {
+            let mtm = MainThreadMarker::new().unwrap();''',
+     r'''        // Verse：这个判定拿 UIView 去比 CAMetalLayer，永远是 false，于是 request_redraw 只调用
+        // 对 Metal 图层毫无作用的 setNeedsDisplay，RedrawRequested 永远不来 —— 引擎走到
+        // rest-ready 却一帧都没画（日志里 [Gfx] render 一次都没有）。这里改成默认走 GPU 重绘队列。
+        let gl_or_metal_backed = self.gl_or_metal_backed
+            || std::env::var_os("VERSE_KEEP_SETNEEDS_DISPLAY").is_none();
+        if gl_or_metal_backed {
+            let mtm = MainThreadMarker::new().unwrap();''',
+     "request_redraw 不再信任 gl_or_metal_backed，一律排队 GPU 重绘"),
+    (WIT_AS,
+     r'''                handler.handle_event(event)''',
+     r'''                {
+                    // 诊断：winit 是否真的把 RedrawRequested 派发给了应用回调
+                    if event.is_redraw() {
+                        use core::sync::atomic::{AtomicUsize, Ordering};
+                        static N: AtomicUsize = AtomicUsize::new(0);
+                        let n = N.fetch_add(1, Ordering::Relaxed);
+                        if n < 6 || n % 600 == 0 {
+                            eprintln!("[Winit] 派发 RedrawRequested #{n}");
+                        }
+                    }
+                }
+                handler.handle_event(event)''',
+     "诊断：确认 RedrawRequested 是否派发到应用回调"),
 ]
 
 
